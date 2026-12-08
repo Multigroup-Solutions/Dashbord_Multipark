@@ -276,6 +276,11 @@ const complaintRow = {
 };
 
 describe("triagem das reclamações", () => {
+  // 8 dez 2026: as reclamações do teste têm datas fixas (set 2026) e o duplicado só
+  // conta dentro de DUPLICATE_WINDOW_DAYS (60) — a partir de ~22 nov o teste falhava
+  // sozinho. O relógio (só Date) fica no dia seguinte à reclamação.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-09-25T10:00:00Z") }); });
+  afterEach(() => { vi.useRealTimers(); });
   beforeEach(() => {
     h.selectRows = (t) => (t === "complaints" ? [complaintRow] : []);
     h.executeRows = (sql) => (sql.startsWith("SELECT id, clientEmail") ? [[{ id: 7, clientEmail: "ana@mail.pt", reservationRef: null, vehiclePlate: null, complaintStatus: "new", createdAt: "2026-09-23 09:00:00" }]] : [{}]);
