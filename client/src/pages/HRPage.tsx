@@ -16,6 +16,7 @@ import { formatIban, ibanError, maskIban, maskNif, sameIban } from "@shared/iban
 import { QueryErrorNote } from "@/components/QueryErrorNote";
 import { retryTransient } from "@/lib/queryRetry";
 import { trpc } from "@/lib/trpc";
+import { DOC_PICK_MAX_FILES, DOC_TOO_MANY_MESSAGE, docPartialFailureMessage, docTooLargeMessage, prepareDocFiles, sendDocGroups } from "@/lib/docUpload";
 import { fmtPTDateTime, fmtPTDate } from "@/lib/lisbonTime";
 import { DeactivationDialog } from "@/components/DeactivationDialog";
 import { deactivationReasonLabel } from "@shared/deactivationReasons";
@@ -564,23 +565,8 @@ function DocumentsTab({ employeeId, access, licence, extraName }: { employeeId: 
     utils.rh.byId.invalidate({ id: employeeId });
   };
 
-  const uploadBatch = trpc.rh.documents.uploadBatch.useMutation({
-    onSuccess: (r) => {
-      refreshDocs();
-      const filled = (r as any)?.autofill?.filled as string[] | undefined;
-      const pending = (r as any)?.status === "pending";
-      const head = pending ? "Documentos entregues — ficam pendentes de validação pelo RH" : "Documentos carregados";
-      if (filled?.length) {
-        utils.rh.invalidate();
-        toast.success(`${head} — a IA preencheu: ${[...new Set(filled)].join(", ")}.`);
-      } else {
-        toast.success(`${head}.`);
-      }
-      setUploading(false);
-      setUploadingCategory(null);
-    },
-    onError: (e) => { toast.error(e.message); setUploading(false); setUploadingCategory(null); },
-  });
+  // 8 dez 2026: os avisos saem do handleMultiFile — uma escolha pode ir em mais do que um pedido.
+  const uploadBatch = trpc.rh.documents.uploadBatch.useMutation();
 
   const del = trpc.rh.documents.delete.useMutation({
     onSuccess: () => { refreshDocs(); toast.success("Documento retirado (fica arquivado)."); },
@@ -591,23 +577,38 @@ function DocumentsTab({ employeeId, access, licence, extraName }: { employeeId: 
     onError: (e) => toast.error(e.message),
   });
 
+  // 8 dez 2026: fotos reduzidas, nada acima de ~3 MB e pedidos abaixo do limite
+  // da Vercel (~4,5 MB) — antes um lote grande dava "Unexpected token 'R'…".
   const handleMultiFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
-    setUploading(true);
-    setUploadingCategory(activeDocTypeRef.current);
-    const files: { fileBase64: string; mimeType: string; fileName: string }[] = [];
-    for (let i = 0; i < fileList.length; i++) {
-      const file = fileList[i];
-      const base64 = await new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = (ev) => resolve((ev.target?.result as string).split(",")[1]);
-        reader.readAsDataURL(file);
-      });
-      files.push({ fileBase64: base64, mimeType: file.type, fileName: file.name });
-    }
-    uploadBatch.mutate({ employeeId, docType: activeDocTypeRef.current, files });
+    const picked = Array.from(e.target.files ?? []);
     if (fileRef.current) fileRef.current.value = "";
+    if (picked.length === 0) return;
+    if (picked.length > DOC_PICK_MAX_FILES) { toast.error(DOC_TOO_MANY_MESSAGE); return; }
+    const docType = activeDocTypeRef.current;
+    setUploading(true);
+    setUploadingCategory(docType);
+    try {
+      const { files, tooLarge } = await prepareDocFiles(picked);
+      if (tooLarge.length) { toast.error(docTooLargeMessage(tooLarge)); return; }
+      const { results, sentNames, error } = await sendDocGroups(files, (group, skipAutofill) =>
+        uploadBatch.mutateAsync({ employeeId, docType, files: group, skipAutofill }));
+      if (sentNames.length) refreshDocs();
+      if (error) { toast.error(docPartialFailureMessage(error, sentNames, "Não foi possível carregar os documentos.")); return; }
+      const filled = results.flatMap((r) => ((r as any)?.autofill?.filled as string[] | undefined) ?? []);
+      const pending = results.some((r) => (r as any)?.status === "pending");
+      const head = pending ? "Documentos entregues — ficam pendentes de validação pelo RH" : "Documentos carregados";
+      if (filled.length) {
+        utils.rh.invalidate();
+        toast.success(`${head} — a IA preencheu: ${[...new Set(filled)].join(", ")}.`);
+      } else {
+        toast.success(`${head}.`);
+      }
+    } catch (err) {
+      toast.error((err as Error)?.message || "Não foi possível carregar os documentos.");
+    } finally {
+      setUploading(false);
+      setUploadingCategory(null);
+    }
   };
 
   const triggerUpload = (docType: DocType) => {
