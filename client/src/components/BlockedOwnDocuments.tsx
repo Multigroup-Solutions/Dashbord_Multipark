@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { docTooLargeMessage, groupForRequests, prepareDocFiles } from "@/lib/docUpload";
+import { DOC_PICK_MAX_FILES, DOC_TOO_MANY_MESSAGE, docPartialFailureMessage, docTooLargeMessage, prepareDocFiles, sendDocGroups } from "@/lib/docUpload";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, Upload } from "lucide-react";
@@ -42,24 +42,23 @@ export function BlockedOwnDocuments() {
   // 8 dez 2026: fotos reduzidas, nada acima de ~3 MB e pedidos abaixo do limite
   // da Vercel (~4,5 MB) — antes dava "Unexpected token 'R'… is not valid JSON".
   const onFiles = async (ev: React.ChangeEvent<HTMLInputElement>) => {
-    const picked = Array.from(ev.target.files ?? []).slice(0, 10);
+    const picked = Array.from(ev.target.files ?? []);
     ev.target.value = "";
     if (!picked.length) return;
+    // antes cortava em silêncio a partir do 11.º; agora diz (igual à ficha)
+    if (picked.length > DOC_PICK_MAX_FILES) { toast.error(DOC_TOO_MANY_MESSAGE); return; }
     setBusy(true);
-    let sent = 0;
     try {
       const { files, tooLarge } = await prepareDocFiles(picked);
       if (tooLarge.length) { toast.error(docTooLargeMessage(tooLarge)); return; }
-      for (const group of groupForRequests(files)) {
-        await upload.mutateAsync({ employeeId, docType: docType as any, files: group });
-        sent += group.length;
-      }
+      const { sentNames, error } = await sendDocGroups(files, (group, skipAutofill) =>
+        upload.mutateAsync({ employeeId, docType: docType as any, files: group, skipAutofill }));
+      if (sentNames.length) checklist.refetch();
+      if (error) { toast.error(docPartialFailureMessage(error, sentNames, "Não foi possível enviar o documento.")); return; }
       toast.success("Documento entregue — fica pendente de validação pelo RH.");
     } catch (e) {
-      const msg = (e as Error)?.message || "Não foi possível enviar o documento.";
-      toast.error(sent > 0 ? `${msg} (${sent} de ${picked.length} ficheiros já ficaram entregues.)` : msg);
+      toast.error((e as Error)?.message || "Não foi possível enviar o documento.");
     } finally {
-      if (sent > 0) checklist.refetch();
       setBusy(false);
     }
   };

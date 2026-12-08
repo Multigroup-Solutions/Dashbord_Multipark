@@ -16,7 +16,7 @@ import { formatIban, ibanError, maskIban, maskNif, sameIban } from "@shared/iban
 import { QueryErrorNote } from "@/components/QueryErrorNote";
 import { retryTransient } from "@/lib/queryRetry";
 import { trpc } from "@/lib/trpc";
-import { docTooLargeMessage, groupForRequests, prepareDocFiles } from "@/lib/docUpload";
+import { DOC_PICK_MAX_FILES, DOC_TOO_MANY_MESSAGE, docPartialFailureMessage, docTooLargeMessage, prepareDocFiles, sendDocGroups } from "@/lib/docUpload";
 import { fmtPTDateTime, fmtPTDate } from "@/lib/lisbonTime";
 import { DeactivationDialog } from "@/components/DeactivationDialog";
 import { deactivationReasonLabel } from "@shared/deactivationReasons";
@@ -583,22 +583,19 @@ function DocumentsTab({ employeeId, access, licence, extraName }: { employeeId: 
     const picked = Array.from(e.target.files ?? []);
     if (fileRef.current) fileRef.current.value = "";
     if (picked.length === 0) return;
+    if (picked.length > DOC_PICK_MAX_FILES) { toast.error(DOC_TOO_MANY_MESSAGE); return; }
     const docType = activeDocTypeRef.current;
     setUploading(true);
     setUploadingCategory(docType);
-    let sent = 0;
     try {
       const { files, tooLarge } = await prepareDocFiles(picked);
       if (tooLarge.length) { toast.error(docTooLargeMessage(tooLarge)); return; }
-      const filled: string[] = [];
-      let pending = false;
-      for (const group of groupForRequests(files)) {
-        const r = await uploadBatch.mutateAsync({ employeeId, docType, files: group });
-        sent += group.length;
-        filled.push(...(((r as any)?.autofill?.filled as string[] | undefined) ?? []));
-        if ((r as any)?.status === "pending") pending = true;
-      }
-      refreshDocs();
+      const { results, sentNames, error } = await sendDocGroups(files, (group, skipAutofill) =>
+        uploadBatch.mutateAsync({ employeeId, docType, files: group, skipAutofill }));
+      if (sentNames.length) refreshDocs();
+      if (error) { toast.error(docPartialFailureMessage(error, sentNames, "Não foi possível carregar os documentos.")); return; }
+      const filled = results.flatMap((r) => ((r as any)?.autofill?.filled as string[] | undefined) ?? []);
+      const pending = results.some((r) => (r as any)?.status === "pending");
       const head = pending ? "Documentos entregues — ficam pendentes de validação pelo RH" : "Documentos carregados";
       if (filled.length) {
         utils.rh.invalidate();
@@ -607,9 +604,7 @@ function DocumentsTab({ employeeId, access, licence, extraName }: { employeeId: 
         toast.success(`${head}.`);
       }
     } catch (err) {
-      if (sent > 0) refreshDocs();
-      const msg = (err as Error)?.message || "Não foi possível carregar os documentos.";
-      toast.error(sent > 0 ? `${msg} (${sent} de ${picked.length} ficheiros já ficaram carregados.)` : msg);
+      toast.error((err as Error)?.message || "Não foi possível carregar os documentos.");
     } finally {
       setUploading(false);
       setUploadingCategory(null);
