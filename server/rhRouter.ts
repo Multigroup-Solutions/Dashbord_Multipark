@@ -1050,6 +1050,9 @@ export const rhRouter = router({
           fileName: z.string().max(200),
           label: z.string().max(255).optional(),
         })).min(1).max(10),
+        // 8 dez 2026: uma escolha grande vai em vários pedidos (limite da Vercel);
+        // a IA só lê no 1.º — senão repetia o pedido de IBAN e o aviso ao RH.
+        skipAutofill: z.boolean().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
         await assertCanUploadDocuments(ctx.user, input.employeeId);
@@ -1077,7 +1080,7 @@ export const rhRouter = router({
         await logActivity({ userId: ctx.user.id, action: "upload", entity: "employee_document", entityId: input.employeeId, details: `${input.files.length} documentos carregados: ${input.docType} (${plan.status === "validated" ? "validados — carregados pelo RH" : "pendentes de validação"})` });
         // IA: lê as páginas (ex.: frente e verso do CC) até preencher o que falta
         const filled: string[] = [];
-        try {
+        if (!input.skipAutofill) try {
           const { autofillFromDocument } = await import("./documentAutofill");
           const ibanDirect = canChangeIbanDirectly(await rhViewer(ctx.user), await rhEmployeeRefOrThrow(input.employeeId));
           for (const f of input.files.slice(0, 3)) {

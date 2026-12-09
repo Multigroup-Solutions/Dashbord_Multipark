@@ -2111,7 +2111,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "Em Perfil → A minha ficha (ou Pessoas → Recursos Humanos) abres a tua ficha: dados, Documentos, Ponto e Horário.",
        "children": [],
        "container": false,
-       "chars": 3853
+       "chars": 3968
       },
       {
        "id": "rh-ponto.md#com-que-conta-a-pessoa-entra-ficha-cartao-utilizador-e-permi",

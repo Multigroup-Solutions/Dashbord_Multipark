@@ -9,6 +9,7 @@ import { currentPath, getLoginUrl } from "./const";
 import { isPdaSessionEnding } from "./lib/pdaSessionEnd";
 import { getPdaToken } from "./lib/pdaDevice";
 import { codeLoginCached } from "./lib/loginOptions";
+import { assertTrpcResponse } from "./lib/trpcFetch";
 import "./index.css";
 
 const queryClient = new QueryClient();
@@ -73,11 +74,14 @@ const trpcClient = trpc.createClient({
     httpBatchLink({
       url: "/api/trpc",
       transformer: superjson,
-      fetch(input, init) {
-        return globalThis.fetch(input, {
+      async fetch(input, init) {
+        const res = await globalThis.fetch(input, {
           ...(init ?? {}),
           credentials: "include",
         });
+        // 8 dez 2026: 413/504 da Vercel vêm em texto — mensagem legível em vez do erro de JSON
+        assertTrpcResponse(res);
+        return res;
       },
     }),
   ],

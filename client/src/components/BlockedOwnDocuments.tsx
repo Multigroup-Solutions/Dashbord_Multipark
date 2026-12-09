@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { DOC_PICK_MAX_FILES, DOC_TOO_MANY_MESSAGE, docPartialFailureMessage, docTooLargeMessage, prepareDocFiles, sendDocGroups } from "@/lib/docUpload";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, Upload } from "lucide-react";
@@ -22,24 +23,14 @@ const SELF_DOCS: Array<[string, string]> = [
   ["other", "Outro"],
 ];
 const LABEL = Object.fromEntries(SELF_DOCS) as Record<string, string>;
-const MAX_BYTES = 10 * 1024 * 1024;
-
-const toBase64 = (file: File) => new Promise<string>((resolve, reject) => {
-  const r = new FileReader();
-  r.onload = () => resolve(String(r.result).split(",")[1] ?? "");
-  r.onerror = () => reject(r.error);
-  r.readAsDataURL(file);
-});
 
 export function BlockedOwnDocuments() {
   const me = trpc.rh.me.useQuery(undefined, { retry: false });
   const employeeId: number | undefined = (me.data as any)?.employee?.id;
   const checklist = trpc.rh.documents.checklist.useQuery({ employeeId: employeeId ?? 0 }, { enabled: !!employeeId, retry: false });
   const [docType, setDocType] = useState("id_card");
-  const upload = trpc.rh.documents.uploadBatch.useMutation({
-    onSuccess: () => { toast.success("Documento entregue — fica pendente de validação pelo RH."); checklist.refetch(); },
-    onError: (e) => toast.error(e.message),
-  });
+  const upload = trpc.rh.documents.uploadBatch.useMutation();
+  const [busy, setBusy] = useState(false);
   if (!employeeId) return null;
   // Jorge (7 out 2026): o que falta, o que já foi entregue (pendente de validação) e o que foi recusado (com motivo).
   const items = (checklist.data ?? []).filter((d: any) => LABEL[d.docType]) as Array<{ docType: string; present: boolean; state?: string; rejectedReason?: string | null }>;
@@ -48,13 +39,28 @@ export function BlockedOwnDocuments() {
   const rejected = items.filter((d) => d.state === "rejected");
   const validated = new Set(items.filter((d) => d.state === "validated").map((d) => d.docType));
 
+  // 8 dez 2026: fotos reduzidas, nada acima de ~3 MB e pedidos abaixo do limite
+  // da Vercel (~4,5 MB) — antes dava "Unexpected token 'R'… is not valid JSON".
   const onFiles = async (ev: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(ev.target.files ?? []).slice(0, 10);
+    const picked = Array.from(ev.target.files ?? []);
     ev.target.value = "";
-    if (!files.length) return;
-    if (files.some((f) => f.size > MAX_BYTES)) { toast.error("Cada ficheiro pode ter até 10 MB."); return; }
-    const payload = await Promise.all(files.map(async (f) => ({ fileBase64: await toBase64(f), mimeType: f.type || "application/octet-stream", fileName: f.name.slice(0, 200) })));
-    upload.mutate({ employeeId, docType: docType as any, files: payload });
+    if (!picked.length) return;
+    // antes cortava em silêncio a partir do 11.º; agora diz (igual à ficha)
+    if (picked.length > DOC_PICK_MAX_FILES) { toast.error(DOC_TOO_MANY_MESSAGE); return; }
+    setBusy(true);
+    try {
+      const { files, tooLarge } = await prepareDocFiles(picked);
+      if (tooLarge.length) { toast.error(docTooLargeMessage(tooLarge)); return; }
+      const { sentNames, error } = await sendDocGroups(files, (group, skipAutofill) =>
+        upload.mutateAsync({ employeeId, docType: docType as any, files: group, skipAutofill }));
+      if (sentNames.length) checklist.refetch();
+      if (error) { toast.error(docPartialFailureMessage(error, sentNames, "Não foi possível enviar o documento.")); return; }
+      toast.success("Documento entregue — fica pendente de validação pelo RH.");
+    } catch (e) {
+      toast.error((e as Error)?.message || "Não foi possível enviar o documento.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -81,13 +87,13 @@ export function BlockedOwnDocuments() {
           </SelectContent>
         </Select>
         <label className="cursor-pointer">
-          <input type="file" multiple accept="image/*,application/pdf" className="hidden" onChange={onFiles} disabled={upload.isPending} />
-          <Button type="button" size="sm" asChild disabled={upload.isPending}>
-            <span>{upload.isPending ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Upload className="mr-1 h-4 w-4" />}{upload.isPending ? "A carregar…" : "Escolher ficheiro"}</span>
+          <input type="file" multiple accept="image/*,application/pdf" className="hidden" onChange={onFiles} disabled={busy} />
+          <Button type="button" size="sm" asChild disabled={busy}>
+            <span>{busy ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Upload className="mr-1 h-4 w-4" />}{busy ? "A carregar…" : "Escolher ficheiro"}</span>
           </Button>
         </label>
       </div>
-      <p className="text-[11px] text-muted-foreground">Fotografia ou PDF, até 10 MB cada. Fica "pendente de validação" até o RH ver; depois de validado já não se substitui daqui. O contrato e o termo de responsabilidade são carregados pelo RH.</p>
+      <p className="text-[11px] text-muted-foreground">Fotografia ou PDF, até 3 MB cada (as fotos são reduzidas ao enviar). Fica "pendente de validação" até o RH ver; depois de validado já não se substitui daqui. O contrato e o termo de responsabilidade são carregados pelo RH.</p>
     </div>
   );
 }
