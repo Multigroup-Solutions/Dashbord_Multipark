@@ -1,4 +1,4 @@
-import { mysqlTable, mysqlSchema, AnyMySqlColumn, bigint, int, varchar, text, timestamp, datetime, index, uniqueIndex, decimal, mysqlEnum, tinyint, boolean, date, json, mediumtext, longtext, primaryKey, char } from "drizzle-orm/mysql-core"
+import { mysqlTable, mysqlSchema, AnyMySqlColumn, bigint, int, varchar, text, timestamp, datetime, index, uniqueIndex, decimal, mysqlEnum, tinyint, boolean, date, json, mediumtext, longtext, primaryKey, char, smallint } from "drizzle-orm/mysql-core"
 import { sql } from "drizzle-orm"
 
 export const activityLogs = mysqlTable("activity_logs", {
@@ -5237,3 +5237,32 @@ export const kbSyncState = mysqlTable("kb_sync_state", {
 	value: text(),
 	updatedAt: timestamp({ mode: 'string' }).defaultNow().onUpdateNow().notNull(),
 });
+
+// ─── Central Vodafone: "Integração CRM" do portal One Net (0955) ─────────────
+// O acesso do portal (linha única, só o hash) e cada pedido recebido, tal como
+// chegou e sem credenciais. Nada é interpretado (server/centralOneNet.ts).
+export const centralOnenetConfig = mysqlTable("central_onenet_config", {
+	id: tinyint().primaryKey(),
+	username: varchar({ length: 60 }).notNull(),
+	secretHash: char({ length: 64 }).notNull(),
+	createdById: int(),
+	createdAt: datetime({ mode: 'string' }).notNull(),
+	updatedById: int(),
+	updatedAt: datetime({ mode: 'string' }).notNull(),
+});
+
+export const centralOnenetEvents = mysqlTable("central_onenet_events", {
+	id: bigint({ mode: "number" }).autoincrement().primaryKey(),
+	at: datetime({ mode: 'string', fsp: 3 }).notNull(),
+	kind: varchar({ length: 12 }).notNull(), // evento | teste | tentativa
+	method: varchar({ length: 8 }).notNull(),
+	path: varchar({ length: 500 }).notNull(),
+	paramsJson: mediumtext(),
+	client: varchar({ length: 320 }),
+	status: smallint().notNull(),
+	note: varchar({ length: 500 }),
+},
+(table) => [
+	index("idx_central_onenet_events_at").on(table.at),
+	index("idx_central_onenet_events_kind").on(table.kind, table.at),
+]);
