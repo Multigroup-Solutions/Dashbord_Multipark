@@ -119,7 +119,7 @@ Se durante meses os colegas entregam todos entre 13 e 17 min e um condutor demor
 - **Km (GPS)**, **velocidade máxima**: o GPS do Zello das partes de PDA da pessoa (e do Zello fixo da ficha). A máxima já não tem os picos falsos do GPS.
 - **Dias com GPS**: dias com pontos de GPS dela (dois PDAs no mesmo dia contam um dia). **Dias de trabalho sem GPS**: dias com trabalho e sem GPS, e porquê:
   - **sem Zello ligado à pessoa**: a ficha não tem Zello fixo e nesse dia não leu nenhum PDA com o QR. Liga-o em **Atividade diária → Ao vivo → "Utilizadores Zello ↔ Pessoas"** (ou faz o check-in do PDA pelo QR).
-  - **com Zello mas sem GPS**: o Zello ou a localização estavam desligados, sem sinal, ou a recolha ainda não chegou a esse dia (o Zello só dá o dia completo 2 dias depois).
+  - **com Zello mas sem GPS**: o Zello ou a localização estavam desligados, sem sinal, o Zello respondeu com erro à recolha, ou a recolha ainda não chegou a esse dia (o Zello só dá o dia completo 2 dias depois).
 - **Dias acima do limite**: dias em que a velocidade máxima do GPS passou o limite (a mesma regra dos excessos que descontam na Avaliação). Os dias recolhidos antes de 14 out 2026 contam pela máxima antiga (a nota por baixo da tabela diz quantos), até se voltarem a dividir.
 
 **Excessos de velocidade (GPS do Zello)**

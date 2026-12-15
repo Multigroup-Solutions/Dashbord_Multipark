@@ -430,6 +430,8 @@ export interface RunOutcome {
   ok: boolean; done: boolean; cursor: string | null; error: string | null; startedAt: number; finishedAt: number;
   /** 20b: a corrida saiu sem fazer o trabalho (interruptor desligado, sem configuração…) — motivo. */
   skipped?: string | null;
+  /** Falhou e não vale a pena repetir neste período: fica com falha e fechado até ao seguinte. */
+  giveUp?: boolean;
 }
 
 /** Campos do estado depois de uma corrida (liberta o lease). PURA. */
@@ -471,7 +473,7 @@ export function applyOutcome(spec: TickJobSpec, prev: JobState | null | undefine
   if (!periodic) { st.attempts = 0; st.resumeCursor = null; return st; }
   st.attempts = attemptsBefore + 1;
   st.resumeCursor = o.done ? null : wrapCursor(period, o.cursor ?? "");
-  if (st.attempts >= MAX_ATTEMPTS) { st.periodKey = period; st.resumeCursor = null; }
+  if (st.attempts >= MAX_ATTEMPTS || o.giveUp) { st.periodKey = period; st.resumeCursor = null; }
   return st;
 }
 

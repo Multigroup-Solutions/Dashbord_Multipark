@@ -587,6 +587,8 @@ export const operationalRouter = router({
       projectId: z.number().optional(),
       resplit: z.boolean().optional(),
       afterId: z.number().optional(),
+      /** Contas que já falharam nas voltas anteriores desta recolha: não se repetem. */
+      skip: z.array(z.string().max(255)).max(1000).optional(),
     })).mutation(async ({ ctx, input }) => {
       requireAccess(ctx.user, "historico_diario", "manage");
       requireGlobalCityAccess();
@@ -595,11 +597,11 @@ export const operationalRouter = router({
         const { resplitDriverDay } = await import("./jobs/dailyDriverCollection");
         const r = await resplitDriverDay(input.date, { deadlineAt, afterId: input.afterId });
         if (r.done) await logActivity({ userId: ctx.user.id, action: "update", entity: "daily_driver_history", entityId: 0, details: `Re-divisão do GPS de ${input.date} por PDA` });
-        return { success: true, done: r.done, driversProcessed: r.processed, errors: r.errors, nextAfterId: r.nextAfterId, mode: "resplit" as const };
+        return { success: true, done: r.done, driversProcessed: r.processed, errors: r.errors, nextAfterId: r.nextAfterId, failed: [] as string[], mode: "resplit" as const };
       }
       // Meio-dia UTC → o dia de Lisboa é sempre `input.date`
       // Manual: volta também a buscar as linhas finais VAZIAS (antigo bug do D-1).
-      const result = await collectDailyDriverData(new Date(`${input.date}T12:00:00Z`), { deadlineAt, retryEmpty: true });
+      const result = await collectDailyDriverData(new Date(`${input.date}T12:00:00Z`), { deadlineAt, retryEmpty: true, skip: new Set(input.skip ?? []) });
       await logActivity({ userId: ctx.user.id, action: "create", entity: "daily_driver_history", entityId: 0, details: `Recolha manual para ${input.date}: ${result.driversProcessed} motoristas${result.done ? "" : " (parcial)"}` });
       return { ...result, nextAfterId: null as number | null, mode: "collect" as const };
     }),

@@ -5,7 +5,7 @@
  * das 04:30 de Lisboa). Recolhe o histórico GPS do Zello de D-2 (Lisboa): o
  * Zello só disponibiliza um dia depois da meia-noite do dia a seguir ao
  * seguinte. Recupera também os dias dos últimos 7 (até D-2) que ficaram
- * incompletos (incompleteCollectionDays), o mais antigo primeiro.
+ * incompletos (incompleteCollectionDays).
  *
  * For each Zello user, it:
  * 1. Fetches location history for the target day
@@ -343,14 +343,20 @@ export function passForDay(day: string, nowMs: number): CollectionPass | null {
  * chamar até `done:true`. Uma linha existente é ATUALIZADA (nunca duplica);
  * o alerta "GPS desligado" é criado uma só vez por condutor e dia; o resumo
  * "Relatório Diário de Motoristas" só sai na passagem final.
+ * Uma conta que falha fica sem linha, logo continuaria a ser pedida em cada
+ * retoma: o chamador junta os `failed` e devolve-os em `skip`, para cada conta
+ * falhar uma só vez por corrida (dez 2026).
  */
-export async function collectDailyDriverData(targetDate: Date, opts?: { deadlineAt?: number; pass?: CollectionPass; passStartedAt?: number; retryEmpty?: boolean }): Promise<{
+export async function collectDailyDriverData(targetDate: Date, opts?: { deadlineAt?: number; pass?: CollectionPass; passStartedAt?: number; retryEmpty?: boolean; skip?: ReadonlySet<string> }): Promise<{
   success: boolean;
   driversProcessed: number;
   errors: string[];
   done: boolean;
+  /** Contas que falharam nesta chamada (nomes Zello). */
+  failed: string[];
 }> {
   const errors: string[] = [];
+  const failed: string[] = [];
   let driversProcessed = 0;
   const deadlineAt = opts?.deadlineAt ?? Number.POSITIVE_INFINITY;
 
@@ -360,7 +366,7 @@ export async function collectDailyDriverData(targetDate: Date, opts?: { deadline
     // linhas VAZIAS (0 km) — nunca. Hoje → provisória; até D-2 → final.
     const pass = opts?.pass ?? passForDay(dateStr, Date.now());
     if (!pass || passForDay(dateStr, Date.now()) !== pass) {
-      return { success: false, driversProcessed: 0, errors: [`O Zello não disponibiliza agora o histórico de ${dateStr} (só o dia de hoje até à meia-noite, e os dias até ${zelloLatestDay(Date.now())}).`], done: true };
+      return { success: false, driversProcessed: 0, errors: [`O Zello não disponibiliza agora o histórico de ${dateStr} (só o dia de hoje até à meia-noite, e os dias até ${zelloLatestDay(Date.now())}).`], done: true, failed };
     }
     // Uma passagem provisória "começa" 15 min antes (chamadas repetidas do
     // botão ou do agendador não voltam a buscar quem já foi feito).
@@ -371,10 +377,11 @@ export async function collectDailyDriverData(targetDate: Date, opts?: { deadline
     // ("Contas Zello excluídas do GPS"); a flag admin do Zello já não exclui.
     const allNonAdmin = await getZelloGpsUsers();
     const todo = new Set(usersToCollect(allNonAdmin.map((u) => u.name), existing, pass, passStartedAt, { retryEmpty: opts?.retryEmpty }));
-    const nonAdminUsers = allNonAdmin.filter((u) => todo.has(u.name));
+    const nonAdminUsers = allNonAdmin.filter((u) => todo.has(u.name) && !opts?.skip?.has(u.name));
+    const skipped = todo.size - nonAdminUsers.length;
     if (allNonAdmin.length > 0 && nonAdminUsers.length === 0) {
-      console.log(`[DailyCollection] ${dateStr} (${pass}) já completo (${existing.size} registos).`);
-      return { success: true, driversProcessed: 0, errors: [], done: true };
+      console.log(`[DailyCollection] ${dateStr} (${pass}) ${skipped ? `sem mais a pedir agora (${skipped} conta(s) já falharam nesta corrida)` : `já completo (${existing.size} registos)`}.`);
+      return { success: true, driversProcessed: 0, errors: [], done: true, failed };
     }
     if (existing.size > 0) console.log(`[DailyCollection] ${dateStr} (${pass}): faltam ${nonAdminUsers.length} de ${allNonAdmin.length}.`);
 
@@ -401,9 +408,12 @@ export async function collectDailyDriverData(targetDate: Date, opts?: { deadline
     for (const user of nonAdminUsers) {
       if (Date.now() > deadlineAt) { stoppedAtDeadline = true; break; }
       try {
-        // Fetch history from Zello
+        // Fetch history from Zello — um erro do Zello lança: não se grava nada e a conta fica por recolher
         const historyData = await getZelloUserHistory(user.name, startTs, endTs);
         const metrics = processGeoJsonHistory(historyData, speedRule);
+        const prev = existing.get(user.name);
+        // Já havia GPS deste dia e agora vem vazio: contradiz-se, fica o que havia.
+        if (prev && prev.empty === false && metrics.gpsPointsCount === 0) throw new Error("O Zello respondeu sem pontos, mas já havia GPS deste dia: ficou o que havia.");
         const gpsPoints = gpsPointsFromGeoJson(historyData);
         const excesses = speedExcesses(gpsPoints, speedRule);
         const violations = excesses.length;
@@ -449,7 +459,6 @@ export async function collectDailyDriverData(targetDate: Date, opts?: { deadline
           collectedAt: new Date().toISOString().slice(0, 19).replace("T", " "),
         };
         // Linha já existente (provisória) → atualiza a MESMA linha; senão cria.
-        const prev = existing.get(user.name);
         const historyId = prev ? (await updateDriverHistoryRow(prev.id, row), prev.id) : await createDailyDriverHistory(row);
 
         const zIntervals = intervals.get(zelloKey(user.name));
@@ -489,6 +498,7 @@ export async function collectDailyDriverData(targetDate: Date, opts?: { deadline
         }
       } catch (userError: any) {
         errors.push(`${user.name}: ${userError.message}`);
+        failed.push(user.name);
         console.error(`[DailyCollection] Error processing ${user.name}:`, userError);
       }
     }
@@ -502,16 +512,16 @@ export async function collectDailyDriverData(targetDate: Date, opts?: { deadline
       await notify({
         kind: "driver_daily_report",
         title: "Relatório Diário de Motoristas",
-        body: `Recolha automática para ${dateStr}: ${allNonAdmin.length - nonAdminUsers.length + driversProcessed} motoristas processados${errors.length > 0 ? `, ${errors.length} erros` : ""}`,
+        body: `Recolha automática para ${dateStr}: ${allNonAdmin.length - todo.size + driversProcessed} motoristas processados${errors.length + skipped > 0 ? `, ${errors.length + skipped} erros` : ""}`,
         link: "/operacional", entity: { type: "driver_daily_report", id: dateStr },
       });
     }
 
-    return { success: true, driversProcessed, errors, done };
+    return { success: true, driversProcessed, errors, done, failed };
   } catch (error: any) {
     console.error("[DailyCollection] Fatal error:", error);
     errors.push(`Fatal: ${error.message}`);
-    return { success: false, driversProcessed, errors, done: false };
+    return { success: false, driversProcessed, errors, done: false, failed };
   }
 }
 
@@ -581,11 +591,13 @@ export async function incompleteCollectionDays(latestDay: string, lookbackDays =
   if (!db) return [latestDay];
   const first = addDays(latestDay, -(lookbackDays - 1));
   const res = await db.execute(sql`
-    SELECT DATE_FORMAT(date, '%Y-%m-%d') AS d, COUNT(*) AS n FROM daily_driver_history
+    SELECT DATE_FORMAT(date, '%Y-%m-%d') AS d, zelloUsername AS u FROM daily_driver_history
      WHERE collectionPass = 'final' AND date >= ${`${first} 00:00:00`} AND date < ${`${addDays(latestDay, 1)} 00:00:00`}
-     GROUP BY DATE_FORMAT(date, '%Y-%m-%d')`);
+     GROUP BY DATE_FORMAT(date, '%Y-%m-%d'), zelloUsername`);
   const rows = ((Array.isArray(res) ? res[0] : res) as unknown as any[]) ?? [];
-  const counts = new Map<string, number>(rows.map((r: any) => [String(r.d), Number(r.n)]));
-  const expected = (await getZelloGpsUsers()).length;
-  return pickIncompleteDays(latestDay, counts, expected, lookbackDays);
+  // Só contam as contas de hoje: a linha de uma conta já apagada não pode tapar a falta de outra.
+  const users = new Set((await getZelloGpsUsers()).map((u) => u.name));
+  const counts = new Map<string, number>();
+  for (const r of rows) if (users.has(String(r.u))) counts.set(String(r.d), (counts.get(String(r.d)) ?? 0) + 1);
+  return pickIncompleteDays(latestDay, counts, users.size, lookbackDays);
 }

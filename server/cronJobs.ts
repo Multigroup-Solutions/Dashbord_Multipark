@@ -18,6 +18,8 @@ export interface CronJobRun {
   done?: boolean;
   /** Onde retomar na próxima corrida (texto; o agendador guarda-o). */
   cursor?: string | null;
+  /** Falhou e não se repete neste período (o agendador fecha-o com falha). */
+  giveUp?: boolean;
 }
 
 /** Envia o resultado (status só quando não é 200 — como os handlers antigos). */
@@ -405,7 +407,7 @@ const noonUtc = (day: string) => new Date(`${day}T12:00:00Z`);
  *
  * Recolha GPS: o Zello só liberta um dia depois da meia-noite do dia a seguir
  * ao seguinte → por omissão D-2 (Lisboa), mais os dias dos últimos 7 que
- * ficaram incompletos (o mais antigo primeiro). `date` força um dia.
+ * ficaram incompletos (D-2 primeiro, depois do mais antigo para cá). `date` força um dia.
  * `collectOnly` (endpoint manual, repetições) salta a manutenção.
  * `deferStepErrors` (agendador): os erros dos passos de manutenção vão no
  * cursor e só pintam a corrida de vermelho no fim (done:true) — senão um
@@ -530,9 +532,9 @@ export async function dailyOpsCron(o: { deadlineAt: number; collectOnly?: boolea
     }
 
     const maintenanceDone = pending.length === 0;
-    const cursorOut = () => JSON.stringify({ s: Array.from(stepsDone), d: Array.from(daysDone), e: stepErrors.map((e) => e.slice(0, 120)).slice(0, 5) });
+    const cursorOut = (failed: Iterable<string> = [], stalls = 0) => JSON.stringify({ s: Array.from(stepsDone), d: Array.from(daysDone), e: stepErrors.map((e) => e.slice(0, 120)).slice(0, 5), f: Array.from(failed), z: stalls });
     /** Erros dos passos na resposta: já (manual) ou só no fim (agendador; a meio vão como aviso). */
-    const errorsFor = (finished: boolean) => (!o.deferStepErrors || finished ? { stepErrors } : { stepErrors: [] as string[], warnings: stepErrors.map((e) => `passo falhado (conta no fim): ${e}`) });
+    const errorsFor = (finished: boolean): { stepErrors: string[]; warnings?: string[] } => (!o.deferStepErrors || finished ? { stepErrors } : { stepErrors: [] as string[], warnings: stepErrors.map((e) => `passo falhado (conta no fim): ${e}`) });
 
     // Zello não configurado: a recolha GPS não pode correr → vermelho com o
     // motivo (a manutenção acima já correu).
@@ -559,7 +561,12 @@ export async function dailyOpsCron(o: { deadlineAt: number; collectOnly?: boolea
       try { targets = await incompleteCollectionDays(latest); }
       catch (err) { console.warn("[daily-ops] dias em falta:", msg(err, 160)); targets = [latest]; }
     }
+    // Primeiro o dia mais recente (D-2), depois os em falta do mais antigo para
+    // cá: um dia antigo que o Zello não consiga dar não atrasa os novos.
+    if (targets.includes(latest)) targets = [latest, ...targets.filter((d) => d !== latest)];
     targets = targets.filter((d) => !daysDone.has(d));
+    const tries = parseZelloTries(o.cursor);
+    const failed = new Set(tries.f);
     const collected: Array<{ date: string; driversProcessed: number; done: boolean; success: boolean }> = [];
     const errors: string[] = [];
     let success = true;
@@ -567,7 +574,8 @@ export async function dailyOpsCron(o: { deadlineAt: number; collectOnly?: boolea
     for (const day of targets) {
       if (!hasTime()) { collectionDone = false; break; }
       // Prazo < maxDuration (60 s): a recolha é retomável (só os condutores sem registo).
-      const r = await collectDailyDriverData(noonUtc(day), { deadlineAt: o.deadlineAt - 3_000, pass: "final" });
+      const r = await collectDailyDriverData(noonUtc(day), { deadlineAt: o.deadlineAt - 3_000, pass: "final", skip: failed });
+      for (const u of r.failed) failed.add(u);
       collected.push({ date: day, driversProcessed: r.driversProcessed, done: r.done, success: r.success });
       errors.push(...r.errors.map((e) => `${day}: ${e}`));
       if (!r.success) { success = false; collectionDone = false; break; }
@@ -575,18 +583,40 @@ export async function dailyOpsCron(o: { deadlineAt: number; collectOnly?: boolea
       daysDone.add(day);
     }
     const done = maintenanceDone && collectionDone;
+    const total = collected.reduce((s, c) => s + c.driversProcessed, 0);
+    const stalls = nextStalls(tries.z, { done: collectionDone, processed: total, errors: errors.length });
+    const giveUp = maintenanceDone && stalls >= MAX_ZELLO_STALLS;
+    if (giveUp) success = false;
     // Recolha Zello falhada (login, API em baixo…) → ok:false com o motivo.
     return {
       httpStatus: 200,
       body: {
-        ok: success, ranAt: ranAt(), date: collected[collected.length - 1]?.date ?? latest, dates: collected, ...errorsFor(done), pendingSteps: pending,
-        success, driversProcessed: collected.reduce((s, c) => s + c.driversProcessed, 0), errors,
+        ok: success, ranAt: ranAt(), date: collected[collected.length - 1]?.date ?? latest, dates: collected, ...errorsFor(done || giveUp), pendingSteps: pending,
+        success, driversProcessed: total, errors,
         ...(success ? {} : { error: `Recolha Zello falhou: ${String(errors[errors.length - 1] ?? "sem detalhe").slice(0, 300)}` }),
+        ...(failed.size ? { warnings: [...(errorsFor(done || giveUp).warnings ?? []), zelloFailedNote(failed.size)] } : {}),
         done,
       },
-      done, cursor: cursorOut(),
+      done, cursor: cursorOut(failed, stalls), giveUp,
     };
   } catch (err) { return fail(err); }
+}
+
+/** Corridas seguidas do agendador gastas só em erros do Zello até desistir nesse dia (os dias em falta voltam na noite seguinte). */
+const MAX_ZELLO_STALLS = 3;
+/** Corridas seguidas que acabaram o tempo sem recolher ninguém, só com erros. PURA. */
+export function nextStalls(before: number, r: { done: boolean; processed: number; errors: number }): number {
+  if (r.processed > 0) return 0;
+  return !r.done && r.errors > 0 ? before + 1 : before;
+}
+const zelloFailedNote = (n: number) => `${n} conta(s) do Zello por recolher (a resposta não serviu); volta a tentar na próxima recolha.`;
+
+/** Recolha do Zello no cursor (das duas passagens): `f` = contas que já falharam, `z` = corridas seguidas só com erros. */
+export function parseZelloTries(cursor: string | null | undefined): { f: string[]; z: number } {
+  try {
+    const v = JSON.parse(cursor || "{}");
+    return { f: Array.isArray(v?.f) ? v.f.map(String).slice(0, 300) : [], z: Number(v?.z) || 0 };
+  } catch { return { f: [], z: 0 }; }
 }
 
 /**
@@ -614,7 +644,7 @@ export async function gpsResplitBackfillCron(o: { deadlineAt: number }): Promise
   }
 }
 
-export async function zelloSameDayCron(o: { deadlineAt: number }): Promise<CronJobRun> {
+export async function zelloSameDayCron(o: { deadlineAt: number; cursor?: string | null }): Promise<CronJobRun> {
   try {
     const { isZelloConfigured } = await import("./zello");
     // Sem Zello: o daily-ops já fica vermelho com o motivo — aqui só nota.
@@ -625,13 +655,18 @@ export async function zelloSameDayCron(o: { deadlineAt: number }): Promise<CronJ
     const deadlineAt = Math.min(o.deadlineAt, lisbonMidnightUtcMs(addDays(today, 1)) - 60_000);
     if (deadlineAt - Date.now() < 5_000) return { httpStatus: 200, body: { ok: true, skipped: "meia-noite", ranAt: ranAt(), done: true }, done: true };
     const { collectDailyDriverData } = await import("./jobs/dailyDriverCollection");
+    const tries = parseZelloTries(o.cursor);
     // Quem já foi recolhido nesta janela (desde o início dela) não se repete.
     const passStartedAt = Math.min(lisbonToUtc(today, hhmm(ZELLO_SAMEDAY_WINDOW.from)), Date.now() - 15 * 60_000);
-    const r = await collectDailyDriverData(noonUtc(today), { deadlineAt: deadlineAt - 3_000, pass: "sameday", passStartedAt });
+    const r = await collectDailyDriverData(noonUtc(today), { deadlineAt: deadlineAt - 3_000, pass: "sameday", passStartedAt, skip: new Set(tries.f) });
+    const failed = [...new Set([...tries.f, ...r.failed])];
+    const stalls = nextStalls(tries.z, { done: r.done, processed: r.driversProcessed, errors: r.errors.length });
+    const giveUp = stalls >= MAX_ZELLO_STALLS;
+    if (giveUp) r.success = false;
     return {
       httpStatus: 200,
-      body: { ok: r.success, ranAt: ranAt(), date: today, pass: "sameday", ...r, ...(r.success ? {} : { error: `Recolha Zello (provisória) falhou: ${String(r.errors[r.errors.length - 1] ?? "sem detalhe").slice(0, 300)}` }) },
-      done: r.done,
+      body: { ok: r.success, ranAt: ranAt(), date: today, pass: "sameday", ...r, ...(failed.length ? { warnings: [zelloFailedNote(failed.length)] } : {}), ...(r.success ? {} : { error: `Recolha Zello (provisória) falhou: ${String(r.errors[r.errors.length - 1] ?? "sem detalhe").slice(0, 300)}` }) },
+      done: r.done, cursor: JSON.stringify({ f: failed, z: stalls }), giveUp,
     };
   } catch (err) { return fail(err); }
 }

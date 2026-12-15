@@ -61,8 +61,18 @@ export async function testZelloLogin(): Promise<void> {
   await authenticate();
 }
 
+/** O corpo da resposta; se não for JSON (ex.: a página de um 502), o erro diz o estado HTTP. */
+async function readZelloJson(res: Response): Promise<any> {
+  const text = await res.text();
+  try { return JSON.parse(text); } catch { throw new Error(`O Zello respondeu HTTP ${res.status} sem JSON.`); }
+}
+
 /** Helper to make authenticated GET requests */
 async function zelloGet(path: string, params?: Record<string, string>): Promise<any> {
+  return (await zelloGetWithStatus(path, params)).data;
+}
+
+async function zelloGetWithStatus(path: string, params?: Record<string, string>): Promise<{ httpStatus: number; data: any }> {
   const sid = await authenticate();
   const url = new URL(`${BASE_URL}/${path}`);
   url.searchParams.set("sid", sid);
@@ -72,19 +82,19 @@ async function zelloGet(path: string, params?: Record<string, string>): Promise<
     }
   }
   const res = await fetchWithTimeout(url.toString());
-  const data = await res.json();
+  const data = await readZelloJson(res);
 
   // If session expired, retry once
-  if (data.code === "301") {
+  if (data?.code === "301") {
     currentSid = null;
     sidExpiresAt = 0;
     const newSid = await authenticate();
     url.searchParams.set("sid", newSid);
     const retryRes = await fetchWithTimeout(url.toString());
-    return retryRes.json();
+    return { httpStatus: retryRes.status, data: await readZelloJson(retryRes) };
   }
 
-  return data;
+  return { httpStatus: res.status, data };
 }
 
 /**
@@ -258,19 +268,37 @@ export async function getZelloUserLocationOf(username: string): Promise<ZelloLoc
   return parseZelloUserLocation(await getZelloUserLocation(username), username);
 }
 
-/** Get location history for a specific user */
+/**
+ * O que está mal numa resposta do histórico GPS, ou null se serve. Um erro do
+ * Zello (500 em JSON, por exemplo) não pode passar por "dia sem pontos": até
+ * dez 2026 passava, e a recolha gravava zeros por cima do que já havia. PURA.
+ */
+export function zelloHistoryProblem(httpStatus: number, data: any): string | null {
+  const said = data && typeof data === "object" && (data.status != null || data.code != null) ? ` (${[data.code, data.status].filter((x) => x != null).map((x) => String(x).slice(0, 60)).join(" ")})` : "";
+  if (httpStatus < 200 || httpStatus >= 300) return `O Zello respondeu HTTP ${httpStatus}${said}.`;
+  if (!data || typeof data !== "object") return "O Zello respondeu num formato inesperado.";
+  if ((data.status != null && String(data.status) !== "OK") || (data.code != null && String(data.code) !== "200") || data.error) return `O Zello respondeu com erro${said}.`;
+  if (Array.isArray(data.features)) return null;
+  // sem GeoJSON, só serve o "não há posições" dito com todas as letras
+  if (String(data.status) === "OK" && Array.isArray(data.locations) && data.locations.length === 0) return null;
+  return "O Zello respondeu num formato inesperado.";
+}
+
+/** Get location history for a specific user. Lança se o Zello responder com erro (nunca devolve um erro como "sem pontos"). */
 export async function getZelloUserHistory(
   username: string,
   startTs: number,
   endTs: number
 ): Promise<any> {
   if (!isZelloConfigured()) return { locations: [] };
-  const data = await zelloGet(`location/getuser/${encodeURIComponent(username)}/history`, {
+  const { httpStatus, data } = await zelloGetWithStatus(`location/getuser/${encodeURIComponent(username)}/history`, {
     start_ts: String(startTs),
     end_ts: String(endTs),
     format: "geojson",
     speedUnits: "kmh",
   });
+  const problem = zelloHistoryProblem(httpStatus, data);
+  if (problem) throw new Error(problem);
   return data;
 }
 

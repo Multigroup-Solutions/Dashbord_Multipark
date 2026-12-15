@@ -1633,7 +1633,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
         "condutores-agentes.md#quando-a-leitura-falha"
        ],
        "container": false,
-       "chars": 2013
+       "chars": 2051
       },
       {
        "id": "condutores-agentes.md#excessos-de-velocidade-gps-do-zello",
@@ -2052,7 +2052,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "No topo da aplicação carrega em Dar entrada (check-in) quando começas e Dar saída (check-out) quando acabas.",
        "children": [],
        "container": false,
-       "chars": 795
+       "chars": 815
       },
       {
        "id": "rh-ponto.md#ponto-de-um-mes-ficha-separador-ponto",
@@ -5596,7 +5596,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "Reservas: as páginas (Reservas do dia, ficha da reserva, Ocorrências, Avaliação, Extras-Dia, Parcerias) leem a BD da Multipark ao vivo — nada é copiado por…",
        "children": [],
        "container": false,
-       "chars": 14176
+       "chars": 14599
       },
       {
        "id": "agendador.md#ler-o-cartao-agendador-definicoes-estado-so-super-admin",
