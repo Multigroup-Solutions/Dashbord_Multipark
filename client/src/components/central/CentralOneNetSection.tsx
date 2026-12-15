@@ -69,7 +69,7 @@ export function CentralOneNetSection() {
     onError: (e) => { toast.error(e.message); utils.central.onenetStatus.invalidate(); },
   });
   const d = q.data;
-  const state = d ? oneNetState(d) : null;
+  const state = d ? oneNetState(d, q.dataUpdatedAt) : null;
   const portalUrl = oneNetPortalUrl(typeof window !== "undefined" ? window.location.origin : "");
 
   return (
@@ -79,6 +79,9 @@ export function CentralOneNetSection() {
         {state === "off" && <Badge variant="outline" className="bg-muted">Interruptor desligado</Badge>}
         {state === "no_credential" && <Badge variant="outline" className="bg-amber-100 text-amber-900 border-amber-200">Falta gerar o acesso</Badge>}
         {state === "waiting" && <Badge variant="outline" className="bg-amber-100 text-amber-900 border-amber-200">À espera do 1.º evento</Badge>}
+        {state === "stale" && d?.lastEventAt && (
+          <Badge variant="outline" className="bg-amber-100 text-amber-900 border-amber-200">Sem avisos desde {fmtPTDateTime(d.lastEventAt)}</Badge>
+        )}
         {state === "receiving" && d?.lastEventAt && (
           <Badge variant="outline" className="bg-emerald-100 text-emerald-800 border-emerald-200">A receber — último {agoText(d.lastEventAt, q.dataUpdatedAt)}</Badge>
         )}
@@ -88,6 +91,8 @@ export function CentralOneNetSection() {
         chega, para se perceber o que a Vodafone manda: não entra nas chamadas, não conta no Desempenho e não toca.
       </p>
       {q.isError && <QueryErrorNote error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} what="os eventos do portal One Net" />}
+
+      {q.isLoading && <p className="text-xs text-muted-foreground">A carregar…</p>}
 
       <ol className="list-decimal pl-5 text-xs text-muted-foreground space-y-0.5">
         <li>Liga em Definições → Automações → <b>Central Vodafone: receber os eventos do portal One Net</b>.</li>
@@ -111,7 +116,7 @@ export function CentralOneNetSection() {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Substituir a palavra-passe do portal One Net?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    A que está no portal deixa de funcionar em, no máximo, {d.cacheSeconds} segundos. Até pores a nova no portal, os avisos são recusados e perdem-se.
+                    A que está no portal deixa de funcionar ao fim de {d.cacheSeconds} segundos (até {d.staleMinutes} minutos, se a base de dados falhar nessa altura). Até pores a nova no portal, os avisos são recusados e perdem-se.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -124,7 +129,7 @@ export function CentralOneNetSection() {
             <Button size="sm" disabled={generate.isPending} onClick={() => generate.mutate({ replace: false })}>Gerar palavra-passe</Button>
           )}
           {d.credentialAt && <span className="text-xs text-muted-foreground">gerada {fmtPTDateTime(d.credentialAt)}</span>}
-          <span className="text-xs text-muted-foreground">O interruptor e uma palavra-passe nova demoram até {d.cacheSeconds} s a valer em todos os servidores.</span>
+          <span className="text-xs text-muted-foreground">O interruptor e uma palavra-passe nova demoram até {d.cacheSeconds} s a valer em todos os servidores (até {d.staleMinutes} min se a base de dados falhar).</span>
         </div>
       )}
       {created && (
@@ -144,6 +149,11 @@ export function CentralOneNetSection() {
             {d.events24h} {d.events24h === 1 ? "evento" : "eventos"} nas últimas 24 h{d.lastTestAt ? ` · último teste sem dados ${fmtPTDateTime(d.lastTestAt)}` : ""}. Mostram-se os 50 mais recentes.
             Dos pedidos recusados só se guardam os nomes dos parâmetros.
           </div>
+          {d.lostHere > 0 && (
+            <div className="text-xs text-amber-700 dark:text-amber-400">
+              Este servidor respondeu com erro a {d.lostHere} {d.lostHere === 1 ? "aviso" : "avisos"} com a palavra-passe certa. Fica anotado no próximo pedido que se guardar.
+            </div>
+          )}
           {d.rows.length === 0 ? <div className="rounded-md border p-2 text-xs text-muted-foreground">Ainda não chegou nada.</div> : (
             <div className="max-h-96 overflow-auto rounded-md border">
               <table className={`w-full text-xs ${STICKY_FIRST_COL}`}>
@@ -156,6 +166,9 @@ export function CentralOneNetSection() {
                       <td className="p-2 space-y-0.5">
                         {[...r.query, ...r.body].map(([k, v], i) => (
                           <div key={i} className="font-mono text-[11px] break-all whitespace-pre-wrap"><span className="font-semibold">{k}</span> = {v}</div>
+                        ))}
+                        {r.headers.map(([k, v], i) => (
+                          <div key={i} className="font-mono text-[11px] break-all text-muted-foreground">cabeçalho <span className="font-semibold">{k}</span> = {v}</div>
                         ))}
                         {r.names.length > 0 && <div className="font-mono text-[11px] break-all">parâmetros: {r.names.join(", ")}</div>}
                         {r.cut && <div className="text-amber-700 dark:text-amber-400">Era mais comprido: foi cortado.</div>}

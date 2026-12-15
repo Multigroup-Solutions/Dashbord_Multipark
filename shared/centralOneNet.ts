@@ -12,16 +12,18 @@
 export const CENTRAL_ONENET_BASE_PATH = "/api/central/onenet";
 export const CENTRAL_ONENET_FLAG = "CENTRAL_ONENET";
 export const CENTRAL_ONENET_DEFAULT_USERNAME = "multipark-onenet";
-/** Interruptor e palavra-passe ficam isto em memória por instância: é o máximo que uma mudança demora a valer em todo o lado. */
+/** Interruptor e palavra-passe ficam isto em memória por instância: é o que uma mudança demora a valer em todo o lado, com a BD a responder. */
 export const CENTRAL_ONENET_CACHE_S = 15;
+/** Se a BD falhar, usa-se o último estado lido até esta idade (uma palavra-passe antiga pode valer até lá). */
+export const CENTRAL_ONENET_STALE_MIN = 5;
 export const ONENET_HIDDEN = "[oculto]";
 /** Tetos do que se guarda de cada pedido (um corpo em texto corrido pode ir até ao total). */
 export const ONENET_LIMITS = { params: 100, name: 100, value: 1000, total: 16_000 } as const;
 
 export type OneNetKind = "evento" | "teste" | "tentativa";
 export type OneNetPair = [name: string, value: string];
-/** O que fica em `paramsJson`: query e corpo, pela ordem em que vieram, com repetidos. */
-export interface OneNetParams { query: OneNetPair[]; body: OneNetPair[]; cut: boolean }
+/** O que fica em `paramsJson`: query, corpo e cabeçalhos fora do habitual, pela ordem em que vieram, com repetidos. */
+export interface OneNetParams { query: OneNetPair[]; body: OneNetPair[]; headers: OneNetPair[]; cut: boolean }
 
 // ─── Credenciais no cabeçalho ───────────────────────────────────────────────
 
@@ -54,7 +56,11 @@ export function authSchemeOf(header: unknown): string | null {
   return KNOWN_SCHEMES.find((s) => s.toLowerCase() === first) ?? "desconhecido";
 }
 
-/** Este nome de parâmetro (ou cabeçalho) parece de uma credencial? Sem olhar a maiúsculas, separadores nem acentos. PURA. */
+/**
+ * Só para os pedidos RECUSADOS, de que se guardam apenas nomes: este nome parece
+ * de uma credencial? É largo de propósito. O que se esconde nos avisos que
+ * entram é outra regra (`shownValue`). PURA.
+ */
 export function looksLikeCredential(name: string): boolean {
   const plain = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const flat = plain.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -111,7 +117,7 @@ function flattenJson(v: unknown, path: string, out: OneNetPair[], depth: number)
   out.push([path || ONENET_RAW_BODY, v && typeof v === "object" ? "[demasiado fundo]" : String(v)]);
 }
 
-/** Corpo de um POST → pares. JSON e formulário abrem-se; o resto (XML, texto) fica inteiro em "(corpo)". PURA. */
+/** Corpo → pares. JSON e formulário abrem-se; o resto (XML, texto) fica inteiro em "(corpo)". PURA. */
 export function parseBody(text: string, contentType: string): OneNetPair[] {
   if (!text.trim()) return [];
   if (/json/i.test(contentType) || /^\s*[{[]/.test(text)) {
@@ -127,25 +133,118 @@ export function parseBody(text: string, contentType: string): OneNetPair[] {
   return [[ONENET_RAW_BODY, text.length > MAX_TEXT ? `${redactText(text.slice(0, MAX_TEXT))}… (cortado)` : redactText(text)]];
 }
 
-/** Tira credenciais de um corpo em texto (XML, multipart, "chave: valor"). PURA. */
-export function redactText(text: string): string {
-  return text
-    .replace(/(<([\w:.-]+)(?:\s[^<>]*)?>)([^<]+)/g, (all, tag: string, name: string) => (looksLikeCredential(name) ? `${tag}${ONENET_HIDDEN}` : all))
-    .replace(/(name="([^"]*)"[^\r\n]*(?:\r?\n[^\r\n]+)*\r?\n\r?\n)([\s\S]*?)(?=\r?\n--)/g, (all, head: string, name: string) => (looksLikeCredential(name) ? `${head}${ONENET_HIDDEN}` : all))
-    .replace(/(["']?)([\p{L}\w.-]{1,60})\1(\s{0,5}[=:]\s{0,5})("[^"]*"|'[^']*'|(?:(?:basic|bearer|digest)\s+)?[^\s&;,<>"']+)/giu, (all, q: string, name: string, sep: string) => (looksLikeCredential(name) ? `${q}${name}${q}${sep}${ONENET_HIDDEN}` : all));
+/** Cabeçalhos de qualquer pedido HTTP, os das credenciais e os que a Vercel, o Railway ou um proxy acrescentam (alguns com o IP ou com segredos). */
+const USUAL_HEADERS = /^(authorization|cookie|set-cookie|host|connection|keep-alive|accept|accept-.*|user-agent|content-type|content-length|content-encoding|transfer-encoding|cache-control|pragma|date|expect|te|trailer|upgrade|upgrade-insecure-requests|priority|dnt|via|forwarded|if-.*|proxy-.*|sec-.*|cf-.*|cdn-.*|x-vercel-.*|x-now-.*|x-railway-.*|x-middleware-.*|x-matched-path|x-invocation-id|x-forwarded(-.*)?|x-real-ip|x-request-start|x-client-ip|x-cluster-client-ip|true-client-ip|fastly-client-ip)$/;
+/** Só os cabeçalhos fora do habitual: podem trazer dados da chamada. PURA. */
+export function unusualHeaders(headers: Record<string, string | string[] | undefined>): OneNetPair[] {
+  const out: OneNetPair[] = [];
+  for (const [k, v] of Object.entries(headers)) {
+    if (v === undefined || USUAL_HEADERS.test(k.toLowerCase())) continue;
+    const t = Array.isArray(v) ? v.join(", ") : v;
+    // o Node entrega os bytes em Latin-1: se forem UTF-8, volta a lê-los como tal
+    out.push([k, /^[\x00-\xff]*$/.test(t) ? decodeBytes(Uint8Array.from(t, (c) => c.charCodeAt(0))) : t]);
+  }
+  return out;
 }
 
-// ─── Redação e tetos ────────────────────────────────────────────────────────
+// ─── O que se esconde de um aviso que entrou ────────────────────────────────
+// Por VALOR: a palavra-passe usada, em qualquer sítio (`makeHider`). Por NOME:
+// só o que é mesmo um segredo. Tudo o resto fica à vista (userId, callKey…): é
+// para ver isso que esta fase existe.
+
+/** Último pedaço de "call[0].xsi:password" → "password"; índices de lista e "value"/"text" não contam. PURA. */
+function leafName(name: string): string {
+  const parts = name.split(/[.:/[\]]+/).filter(Boolean);
+  while (parts.length > 1 && /^(\d+|value|#?text|_|\$)$/i.test(parts[parts.length - 1])) parts.pop();
+  return parts.pop() ?? "";
+}
+/** O que o ecrã mostra do valor deste campo: "hide" (segredo), "mask" (key, sig ou pin sozinhos) ou "show". PURA. */
+export function fieldRule(name: string): "hide" | "mask" | "show" {
+  const leaf = leafName(name).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "").replace(/\d+$/, "");
+  if (/(password|passwd|pwd|pass|passcode|passphrase|palavrapasse|secret|segredo|token|authorization|apikey|accesskey|privatekey)$|^senha$/.test(leaf) && !/(com|by)pass$/.test(leaf)) return "hide";
+  return /^(key|sig|pin)$/.test(leaf) ? "mask" : "show";
+}
+/** O valor como se guarda. Mascarado: comprimento e últimos 4 (num valor curto, só o comprimento). PURA. */
+export function shownValue(name: string, value: string): string {
+  if (!value) return value;
+  const rule = fieldRule(name);
+  if (rule === "hide") return ONENET_HIDDEN;
+  if (rule === "mask") return `[${value.length} car.${value.length > 8 ? `, …${value.slice(-4)}` : ""}]`;
+  return value;
+}
+
+/**
+ * Esconde o conteúdo inteiro dos elementos XML que são segredos, com CDATA e
+ * elementos lá dentro. Percorre o texto uma só vez (sem recuos); um elemento por
+ * fechar fica escondido até ao fim. PURA.
+ */
+function redactXml(text: string): string {
+  if (!text.includes("<")) return text;
+  const re = /<!\[CDATA\[|<!--|<(\/?)([\w:.-]{1,100})(?=[\s/>])([^<>]*)>/g;
+  let out = "";
+  let pos = 0;
+  let open: { name: string; depth: number } | null = null;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (!m[2]) { // CDATA ou comentário dentro de um segredo: salta-se até ao fim dele. Fora, varre-se por dentro (pode trazer outro XML)
+      if (!open) continue;
+      const close = m[0] === "<!--" ? "-->" : "]]>";
+      const end = text.indexOf(close, re.lastIndex);
+      if (end < 0) break;
+      re.lastIndex = end + 3;
+      continue;
+    }
+    const closing = m[1] === "/";
+    const empty = m[3].endsWith("/");
+    if (open) {
+      if (m[2] !== open.name || empty) continue;
+      open.depth += closing ? -1 : 1;
+      if (open.depth > 0) continue;
+      if (text.slice(pos, m.index).trim()) out += ONENET_HIDDEN;
+      pos = m.index;
+      open = null;
+    } else if (!closing && !empty && fieldRule(m[2]) === "hide") {
+      out += text.slice(pos, re.lastIndex);
+      pos = re.lastIndex;
+      open = { name: m[2], depth: 1 };
+    }
+  }
+  return out + (open ? ONENET_HIDDEN : text.slice(pos));
+}
+
+/** Tira os segredos de um corpo em texto (XML, multipart, "chave: valor"). PURA. */
+export function redactText(text: string): string {
+  return redactXml(text)
+    .replace(/(<((?:[\w.-]{1,60}:)?(?:key|sig|pin))(?:\s[^<>]*)?>)(?:<!\[CDATA\[([^\]]*)\]\]>|([^<]+))/gi, (_all, tag: string, name: string, cdata?: string, plain?: string) => `${tag}${shownValue(name, cdata ?? plain ?? "")}`)
+    .replace(/(name="([^"]*)"[^\r\n]*(?:\r?\n[^\r\n]+)*\r?\n\r?\n)([\s\S]*?)(?=\r?\n--)/g, (_all, head: string, name: string, value: string) => `${head}${shownValue(name, value)}`)
+    .replace(/(["']?)((?:[\w.-]{1,60}:)?[\p{L}\w.-]{1,60})\1(\s{0,5}[=:]\s{0,5})("[^"]*"|'[^']*'|(?:(?:basic|bearer|digest)\s+)?[^\s&;,<>"']+)/giu, (all, q: string, name: string, sep: string, value: string) =>
+      (fieldRule(name) === "show" ? all : `${q}${name}${q}${sep}${shownValue(name, value.replace(/^(["'])([\s\S]*)\1$/, "$2"))}`));
+}
+
+/**
+ * Esconde estes valores onde quer que apareçam, com ou sem codificação de URL
+ * ("%2B"), sem olhar a maiúsculas. Os muito curtos não contam: apagavam tudo. PURA.
+ */
+export function makeHider(secrets: string[]): (s: string) => string {
+  const enc = new TextEncoder();
+  const patterns = [...new Set(secrets)].filter((x) => x.length >= 6).map((x) => Array.from(x, (ch) => {
+    const pct = Array.from(enc.encode(ch), (b) => `%${b.toString(16).padStart(2, "0")}`).join("");
+    return `(?:${ch.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")}|${pct})`;
+  }).join(""));
+  if (!patterns.length) return (s) => s;
+  const re = new RegExp(patterns.join("|"), "gi");
+  return (s) => s.replace(re, ONENET_HIDDEN);
+}
+
+// ─── Tetos ──────────────────────────────────────────────────────────────────
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 /**
- * O que se guarda de um evento: tudo pela ordem em que veio, menos os valores
- * das chaves com ar de credencial e qualquer repetição da palavra-passe usada
- * no pedido. Acima dos tetos corta e marca `cut`. PURA.
+ * O que se guarda de um aviso: tudo pela ordem em que veio, menos os segredos
+ * (`hide` por valor, `shownValue` por nome). Acima dos tetos corta e marca
+ * `cut`; os cabeçalhos contam antes do corpo, que é o que pode ser enorme. PURA.
  */
-export function buildParams(query: OneNetPair[], body: OneNetPair[], usedPassword?: string | null): OneNetParams {
-  const hide = (s: string) => (usedPassword && usedPassword.length >= 6 ? s.split(usedPassword).join(ONENET_HIDDEN) : s);
+export function buildParams(input: { query: OneNetPair[]; headers?: OneNetPair[]; body?: OneNetPair[] }, hide: (s: string) => string = (s) => s): OneNetParams {
   let n = 0;
   let total = 0;
   let cut = false;
@@ -154,7 +253,7 @@ export function buildParams(query: OneNetPair[], body: OneNetPair[], usedPasswor
     for (const [k, v] of pairs) {
       if (n >= ONENET_LIMITS.params || total >= ONENET_LIMITS.total) { cut = true; break; }
       const safeName = hide(k);
-      const safeValue = v && looksLikeCredential(k) ? ONENET_HIDDEN : hide(v);
+      const safeValue = shownValue(k, hide(v));
       const name = clip(safeName, ONENET_LIMITS.name);
       const value = clip(safeValue, Math.min(k === ONENET_RAW_BODY ? ONENET_LIMITS.total : ONENET_LIMITS.value, ONENET_LIMITS.total - total));
       if (name !== safeName || value !== safeValue) cut = true;
@@ -164,14 +263,14 @@ export function buildParams(query: OneNetPair[], body: OneNetPair[], usedPasswor
     }
     return out;
   };
-  return { query: take(query), body: take(body), cut };
+  const query = take(input.query);
+  const headers = take(input.headers ?? []);
+  const body = take(input.body ?? []);
+  return { query, body, headers, cut };
 }
 
 /** O caminho depois do endereço base, sem a query e sem a palavra-passe usada. PURA. */
-export function eventPath(path: string, usedPassword?: string | null): string {
-  const p = usedPassword && usedPassword.length >= 6 ? path.split(usedPassword).join(ONENET_HIDDEN) : path;
-  return clip(p || "/", 480);
-}
+export const eventPath = (path: string, hide: (s: string) => string = (s) => s): string => clip(hide(path) || "/", 480);
 
 /**
  * Pedido sem credencial válida: guarda-se só o NOME do parâmetro, e nem esse
@@ -211,12 +310,13 @@ export function oneNetPortalUrl(origin: string): string {
   return `${u.protocol}//${u.hostname}:${u.port || (u.protocol === "http:" ? "80" : "443")}${CENTRAL_ONENET_BASE_PATH}`;
 }
 
-export type OneNetState = "off" | "no_credential" | "waiting" | "receiving";
-/** Em que ponto está a ligação. Um teste sem dados não conta como evento. PURA. */
-export function oneNetState(s: { enabled: boolean; hasCredential: boolean; lastEventAt: string | null }): OneNetState {
+export type OneNetState = "off" | "no_credential" | "waiting" | "receiving" | "stale";
+/** Em que ponto está a ligação. Um teste sem dados não conta como evento; "stale" = o último tem mais de 24 h. PURA. */
+export function oneNetState(s: { enabled: boolean; hasCredential: boolean; lastEventAt: string | null }, now: number): OneNetState {
   if (!s.enabled) return "off";
   if (!s.hasCredential) return "no_credential";
-  return s.lastEventAt ? "receiving" : "waiting";
+  if (!s.lastEventAt) return "waiting";
+  return now - Date.parse(s.lastEventAt) > 24 * 3600_000 ? "stale" : "receiving";
 }
 
 /** "há 12 s", "há 5 min", "há 3 h", "há 4 dias". PURA. */

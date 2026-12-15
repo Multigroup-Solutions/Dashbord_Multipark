@@ -60,7 +60,7 @@ O portal One Net da Vodafone consegue avisar a dashboard das chamadas de **todos
 
 Para **ligar**, por esta ordem:
 1. Liga o interruptor **Central Vodafone: receber os eventos do portal One Net** (Definições → Automações; vem desligado).
-2. No cartão, carrega em **Gerar palavra-passe** e copia-a logo: só aparece **uma vez**. Se a perderes, gera outra; a antiga deixa de funcionar em 15 segundos, no máximo.
+2. No cartão, carrega em **Gerar palavra-passe** e copia-a logo: só aparece **uma vez**. Se a perderes, gera outra; a antiga deixa de funcionar ao fim de 15 segundos. Só se a base de dados falhar nessa altura é que pode valer mais tempo, até 5 minutos.
 3. Entra no portal One Net:
    - **Para o 1.º teste, um só número** (aconselhado): Números da empresa (ou Números de utilizadores) → o número → **Integração CRM**.
    - **Para todos os números**: **Gestão de chamadas → Integração CRM**.
@@ -69,11 +69,15 @@ Para **ligar**, por esta ordem:
 6. Faz uma chamada para esse número e vê no cartão o que chegou.
 
 No cartão vês:
-- O estado: **Interruptor desligado**, **Falta gerar o acesso**, **À espera do 1.º evento** ou **A receber** (com há quanto tempo chegou o último).
+- O estado: **Interruptor desligado**, **Falta gerar o acesso**, **À espera do 1.º evento**, **A receber** (com há quanto tempo chegou o último) ou **Sem avisos desde…** (o último já tem mais de 24 horas).
 - Os 50 pedidos mais recentes, com a hora de Lisboa. Com a lista à vista, atualiza-se sozinha de 10 em 10 segundos.
-  - **Evento**: trouxe dados. Aparecem com os nomes que a Vodafone lhes dá (nome = valor). Os valores dos campos que parecem utilizador ou palavra-passe aparecem como "[oculto]".
-  - **Teste / sem dados**: entrou com a palavra-passe certa, mas sem nada lá dentro.
-  - **Recusado**: não entrou (interruptor desligado, sem palavra-passe, palavra-passe errada ou outra forma de se identificar). A nota diz porquê; só se guardam os nomes dos parâmetros, nunca os valores. Pedidos recusados iguais e seguidos não se repetem na lista.
+  - **Evento**: trouxe dados. Aparecem com os nomes que a Vodafone lhes dá (nome = valor), incluindo os de utilizador e de chamada. A palavra-passe do portal e os campos que são mesmo segredos (palavra-passe, token, segredo…) aparecem como "[oculto]". Os campos que se chamam só "key", "sig" ou "pin" mostram o comprimento e, se forem compridos, os últimos 4 caracteres. O que for grande demais é cortado, e a linha diz que foi. Se vierem cabeçalhos fora do habitual, também aparecem.
+  - **Teste / sem dados**: entrou com a palavra-passe certa, mas sem parâmetros nem corpo.
+  - **Recusado**: não entrou (interruptor desligado, sem palavra-passe, palavra-passe errada ou outra forma de se identificar). A nota diz porquê; dos parâmetros só se guardam os nomes, nunca os valores. Nem todos aparecem: os iguais no mesmo minuto contam como um, e há um máximo por cada 10 minutos. "Sem credenciais, depois de já ter entrado" costuma ser normal: há sistemas que perguntam primeiro e só depois mandam a palavra-passe.
+
+**Avisos perdidos ou repetidos**: se a dashboard não conseguir guardar um aviso, ou se chegarem demasiados de uma vez, responde com erro. Quantos foram fica escrito na nota do pedido seguinte que se guardar ("antes deste, 3 avisos foram respondidos com erro neste servidor"). A conta é feita por cada servidor e perde-se se ele reiniciar antes disso, por isso pode faltar algum. Em casos raros um aviso respondido com erro ficou mesmo guardado: se o portal o mandar outra vez, aparece duas vezes.
+
+**Os telefones ficam guardados**: cada aviso guarda os números que a Vodafone mandar. Por agora não há prazo definido para os apagar.
 
 **O que ainda não faz**: não interpreta os avisos, não os põe na lista de chamadas nem na página Central, não contam no Desempenho e não fazem tocar o dashboard. Isso só se faz depois de se ver o que a Vodafone manda.
 

@@ -5888,7 +5888,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "O portal One Net da Vodafone consegue avisar a dashboard das chamadas de todos os números da empresa, e não só das que passam na consola.",
        "children": [],
        "container": false,
-       "chars": 2297
+       "chars": 3554
       },
       {
        "id": "integracoes.md#xsi-da-one-net-todas-as-linhas-telemoveis-incluidos",
