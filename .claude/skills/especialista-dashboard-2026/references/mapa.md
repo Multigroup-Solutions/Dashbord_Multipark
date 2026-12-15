@@ -162,7 +162,7 @@ Raiz: `C:\Users\jorge\Dashbord_Multipark\Dashbord_Multipark`. Caminhos relativos
 | search | server/globalSearchRouter.ts | Ctrl+K |
 | knowledge | server/knowledge/router.ts | Base de conhecimento |
 | settings | server/settingsRouter.ts | Definições (crons, interruptores, definições, segurança, uso da IA) |
-| central | server/centralRouter.ts | Central Vodafone (só super admin) |
+| central | server/centralRouter.ts | Central Vodafone: histórico das chamadas (myCalls) e recetor One Net (só super admin) |
 | evaluation | server/evaluationRouter.ts | Avaliação (motor único) |
 | aiOps | server/aiOps/router.ts | briefing, anomalias, leads |
 | commsRouting | server/commsRoutingRouter.ts | o que a IA moveu entre caixas |

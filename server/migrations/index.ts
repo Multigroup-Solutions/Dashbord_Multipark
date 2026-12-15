@@ -218,8 +218,11 @@ export const SCHEMA_MIGRATION_IDS: readonly string[] = SCHEMA_MIGRATIONS.map(([i
 
 type Executor = { execute: (q: any) => Promise<unknown> };
 
-/** O servidor da BD não aceitou a ligação: a instrução nem chegou lá (e a seguinte também não chega). */
-const CANNOT_CONNECT = new Set(["ER_CON_COUNT_ERROR", "ER_TOO_MANY_USER_CONNECTIONS", "ECONNREFUSED", "ETIMEDOUT", "EHOSTUNREACH", "ENOTFOUND", "EAI_AGAIN"]);
+/** Sem ligação à BD (recusada, bloqueada ou cortada): a instrução seguinte também não passa. */
+export const CANNOT_CONNECT: ReadonlySet<string> = new Set([
+  "ER_CON_COUNT_ERROR", "ER_TOO_MANY_USER_CONNECTIONS", "ER_HOST_IS_BLOCKED", "ER_SERVER_SHUTDOWN",
+  "PROTOCOL_CONNECTION_LOST", "ECONNREFUSED", "ECONNRESET", "EPIPE", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND", "EAI_AGAIN",
+]);
 
 /**
  * Aplica (idempotente, uma vez por processo) as migrations cujo SCHEMA drizzle
@@ -228,7 +231,7 @@ const CANNOT_CONNECT = new Set(["ER_CON_COUNT_ERROR", "ER_TOO_MANY_USER_CONNECTI
  * introduzem schema lido no arranque (0050 extras_availability, 0051 threading).
  * Os botões manuais continuam a existir; isto é só uma rede de segurança.
  *
- * Devolve false se parou por a BD não aceitar ligações (o `getDb` volta a
+ * Devolve false se parou por falta de ligação à BD (o `getDb` volta a
  * tentar mais tarde). Dez 2026: com o MySQL cheio, cada instância nova
  * continuava pelas ~870 instruções, cada uma a pedir uma ligação nova: eram
  * centenas de milhares de tentativas por dia, e a BD não recuperava.
@@ -246,7 +249,7 @@ export async function ensureRecentSchema(db: Executor): Promise<boolean> {
           // faziam warning em cada arranque.
           const code = err?.code ?? err?.cause?.code;
           if (CANNOT_CONNECT.has(code)) {
-            console.warn("[Schema ensure] parado: a base de dados não aceita ligações", code);
+            console.warn("[Schema ensure] parado: sem ligação à base de dados", code);
             return false;
           }
           if (!(code && ok.has(code))) {

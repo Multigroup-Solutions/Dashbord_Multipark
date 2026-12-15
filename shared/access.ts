@@ -251,7 +251,7 @@ const MATRIX_SPEC: Record<ModuleId, Row> = {
     ...same("national:ve", ...NAT_OPS), ...same("national:vem", ...TOP),
   },
   // Lote 45 (Jorge, 7 out 2026): "cada um vê as SUAS chamadas (nós vemos todas)".
-  // As chamadas são as que a consola de cada pessoa regista (central_calls.userId).
+  // As chamadas são as que a consola de cada pessoa registou até dez 2026 (central_calls.userId).
   central: {
     ...same("own:v", "team_leader", "supervisor", ...NAT_OPS),
     ...same("national:v", ...TOP),

@@ -38,7 +38,7 @@ vi.mock("./migration_0680", async (original) => ({
   runMigration0680Data: async () => { data.calls.push("0680"); return { status: "skipped" }; },
 }));
 
-import { SCHEMA_MIGRATIONS, SCHEMA_MIGRATION_IDS, ensureRecentSchema } from "./index";
+import { CANNOT_CONNECT, SCHEMA_MIGRATIONS, SCHEMA_MIGRATION_IDS, ensureRecentSchema } from "./index";
 
 const dir = resolve(import.meta.dirname);
 const render = (q: any) => new MySqlDialect().sqlToQuery(q).sql;
@@ -128,10 +128,11 @@ describe("ensureRecentSchema (BD falsa)", () => {
   it("BD sem ligações livres: pára na 1.ª instrução, sem passos de dados, e diz que ficou por fazer", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
-      for (const err of [
-        Object.assign(new Error("Failed query"), { cause: { code: "ER_CON_COUNT_ERROR", message: "Too many connections" } }),
-        Object.assign(new Error("connect"), { code: "ETIMEDOUT" }),
-      ]) {
+      const codes = ["ER_CON_COUNT_ERROR", "ER_TOO_MANY_USER_CONNECTIONS", "ER_HOST_IS_BLOCKED", "ER_SERVER_SHUTDOWN", "PROTOCOL_CONNECTION_LOST",
+        "ECONNREFUSED", "ECONNRESET", "EPIPE", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND", "EAI_AGAIN"];
+      expect([...CANNOT_CONNECT].sort()).toEqual([...codes].sort());
+      // do mysql2 direto, ou embrulhado pelo drizzle (código em cause.code)
+      for (const err of codes.flatMap((code) => [Object.assign(new Error("x"), { code }), Object.assign(new Error("Failed query"), { cause: { code, message: "x" } })])) {
         let tries = 0;
         data.calls = [];
         warn.mockClear();

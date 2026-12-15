@@ -113,6 +113,8 @@ describe("as chamadas já registadas", () => {
     expect(s).toContain("AND EXISTS (SELECT 1 FROM employees x WHERE x.id = CAST(SUBSTRING(central_calls.contactRef, 5) AS UNSIGNED) AND (x.position = 'extra' OR x.contractType = 'extra'))");
     expect(s).toContain("AND (EXISTS (SELECT 1 FROM users su WHERE su.id = central_calls.userId AND su.role = 'supervisor')");
     expect(s).toContain("OR EXISTS (SELECT 1 FROM employees se WHERE se.userId = central_calls.userId AND se.position = 'supervisor')))");
+    expect(s).toContain("registou na dashboard até dezembro de 2026 (Comunicação → Central)");
+    expect(s).toContain("Depois disso só contam as do WhatsApp.");
     expect(s).toContain("sem as chamadas internas (colegas e extensões) — das internas só contam as do supervisor a ligar aos extras —");
     // as do WhatsApp continuam iguais
     expect(s).toContain("src(\"callsMade\", \"chamadas feitas\", sql`whatsapp_calls`, sql`startedByUserId`, sql`startedAt`, sql`direction = 'out'`)");

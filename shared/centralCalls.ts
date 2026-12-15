@@ -15,6 +15,13 @@ export const CENTRAL_RETIRED_PATHS = ["/api/central/sugar", "/api/central/ring"]
 /** Até quando há chamadas da central (texto dos ecrãs). */
 export const CENTRAL_CALLS_UNTIL_LABEL = "dezembro de 2026";
 
+/** Os meses com chamadas da central (a página Central filtra por eles; datas fixas, porque já não entram novas). */
+export const CENTRAL_CALL_MONTHS = [
+  { value: "2026-10", label: "Outubro", from: "2026-10-01", to: "2026-11-01" },
+  { value: "2026-11", label: "Novembro", from: "2026-11-01", to: "2026-12-01" },
+  { value: "2026-12", label: "Dezembro", from: "2026-12-01", to: "2027-01-01" },
+] as const;
+
 /** A quem a chamada ficou ligada: ficha do CRM, contacto do CRM, ficha do RH, só o número ou uma extensão interna. */
 export type CentralContactKind = "crm" | "ct" | "emp" | "tel" | "ext";
 /** "crm-123" → { kind: "crm", id: "123" }; "tel-351913225918" → número. Inválido → null. PURA. */
@@ -42,17 +49,6 @@ export function centralPersonHref(employeeId: number | null | undefined, userId:
   if (employeeId != null && Number.isFinite(employeeId) && employeeId > 0) return employeeFichaHref(employeeId);
   if (userId != null && Number.isFinite(userId) && userId > 0) return `/rh/utilizadores?userId=${userId}`;
   return null;
-}
-
-/** Recebidas, feitas e tempo total (internas à parte). PURA. */
-export function centralCallTotals(calls: ReadonlyArray<{ direction: "in" | "out"; durationS: number | null; contact?: { kind?: string } | null }>): { in: number; out: number; internal: number; durationS: number } {
-  const t = { in: 0, out: 0, internal: 0, durationS: 0 };
-  for (const c of calls) {
-    if (c.direction === "out") t.out++; else t.in++;
-    if (c.contact?.kind === "Interna") t.internal++;
-    t.durationS += Math.max(0, Number(c.durationS ?? 0) || 0);
-  }
-  return t;
 }
 
 /** "menos de 1 min", "3 min", "1 h 05 min" (a consola só mandava minutos). PURA. */

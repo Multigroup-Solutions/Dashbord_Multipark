@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { describe, expect, it, vi } from "vitest";
 import { can, grantFor, ROLES } from "../shared/access";
-import { centralCallTotals, formatCallDuration } from "../shared/centralCalls";
+import { CENTRAL_CALL_MONTHS, formatCallDuration } from "../shared/centralCalls";
 
 const src = (p: string) => readFileSync(p, "utf8");
 
@@ -48,7 +48,7 @@ describe("Central: quem vê o quê", () => {
 });
 
 describe("Central: as minhas chamadas (servidor)", () => {
-  const h = vi.hoisted(() => ({ queries: [] as string[] }));
+  const h = vi.hoisted(() => ({ queries: [] as string[], params: [] as unknown[][] }));
   vi.mock("./cityAccess", async (original) => ({
     ...(await original<object>()),
     loadCityAccess: async () => ({ all: true, defaultCityId: null, cityName: null, cityIds: [], projectIds: [], missingCostCenter: false }),
@@ -58,7 +58,8 @@ describe("Central: as minhas chamadas (servidor)", () => {
     getDb: async () => ({
       execute: async (q: any) => {
         const s = new MySqlDialect().sqlToQuery(q).sql;
-        h.queries.push(s);
+        h.queries.push(s); h.params.push(new MySqlDialect().sqlToQuery(q).params);
+        if (s.includes("AS nIn")) return [[{ nIn: "812", nOut: "90", durationS: "7200" }]];
         if (s.includes("FROM central_calls")) return [[{ id: 1, userId: 9, direction: "in", held: 0, startedAt: "2026-10-07 10:00:00", durationS: 120, phone: "+351913225918", contactRef: "tel-351913225918", userName: "Ana" }]];
         if (s.includes("FROM central_accounts a LEFT JOIN")) return [[{ userId: 9, name: "Ana" }]];
         return [[]];
@@ -70,7 +71,7 @@ describe("Central: as minhas chamadas (servidor)", () => {
   it("supervisor: só as suas, sem lista de pessoas", { timeout: 30_000 }, async () => {
     const { appRouter } = await import("./routers");
     h.queries.length = 0;
-    const r = await appRouter.createCaller({ user: { id: 9, role: "supervisor" }, req: { headers: {} }, res: {} } as any).central.myCalls({ days: 7 });
+    const r = await appRouter.createCaller({ user: { id: 9, role: "supervisor" }, req: { headers: {} }, res: {} } as any).central.myCalls({});
     expect(r.seesAll).toBe(false);
     expect(r.people).toEqual([]);
     expect(r.calls[0]).toMatchObject({ direction: "in", durationS: 120, startedAt: "2026-10-07T10:00:00Z", contact: { kind: "Sem ficha" } });
@@ -80,22 +81,33 @@ describe("Central: as minhas chamadas (servidor)", () => {
   it("super admin: todas, com a lista de pessoas; condutor recusado", async () => {
     const { appRouter } = await import("./routers");
     h.queries.length = 0;
-    const r = await appRouter.createCaller({ user: { id: 1, role: "super_admin" }, req: { headers: {} }, res: {} } as any).central.myCalls({ days: 30 });
+    const r = await appRouter.createCaller({ user: { id: 1, role: "super_admin" }, req: { headers: {} }, res: {} } as any).central.myCalls({ month: "2026-10" });
+    // os totais contam tudo, não só as linhas da lista
+    expect(r.totals).toEqual({ in: 812, out: 90, durationS: 7200 });
     expect(r.seesAll).toBe(true);
     expect(r.people).toEqual([{ userId: 9, name: "Ana" }]);
     expect(h.queries.find((q) => q.includes("FROM central_calls"))).not.toContain("c.userId = ?");
-    await expect(appRouter.createCaller({ user: { id: 5, role: "condutor" }, req: { headers: {} }, res: {} } as any).central.myCalls({ days: 7 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(appRouter.createCaller({ user: { id: 5, role: "condutor" }, req: { headers: {} }, res: {} } as any).central.myCalls({})).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("sem mês lê tudo, seja qual for o dia de hoje; com mês, o mês de Lisboa; a página filtra por meses fixos", async () => {
+    const { appRouter } = await import("./routers");
+    const caller = appRouter.createCaller({ user: { id: 1, role: "super_admin" }, req: { headers: {} }, res: {} } as any);
+    h.queries.length = 0; h.params.length = 0;
+    await caller.central.myCalls({});
+    for (const q of h.queries.filter((x) => x.includes("FROM central_calls"))) expect(q).not.toContain("c.startedAt >=");
+    h.queries.length = 0; h.params.length = 0;
+    await caller.central.myCalls({ month: "2026-10" });
+    const at = h.queries.map((x, i) => (x.includes("FROM central_calls") ? i : -1)).filter((i) => i >= 0);
+    expect(at).toHaveLength(2); // a lista e os totais, com o mesmo filtro
+    for (const i of at) expect(h.params[i]).toEqual(["2026-09-30 23:00:00", "2026-11-01 00:00:00"]);
+    await expect(caller.central.myCalls({ month: "2027-01" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    CENTRAL_CALL_MONTHS.slice(1).forEach((m, i) => expect(m.from).toBe(CENTRAL_CALL_MONTHS[i].to));
+    expect(src("client/src/pages/CentralPage.tsx")).toContain("useState<string | null>(null)");
   });
 });
 
-describe("Central: totais e duração", () => {
-  it("recebidas, feitas, internas e tempo", () => {
-    expect(centralCallTotals([
-      { direction: "in", durationS: 60 },
-      { direction: "out", durationS: 125, contact: { kind: "Interna" } },
-      { direction: "in", durationS: null },
-    ])).toEqual({ in: 2, out: 1, internal: 1, durationS: 185 });
-  });
+describe("Central: duração", () => {
   it("a consola só manda minutos", () => {
     expect(formatCallDuration(null)).toBe("—");
     expect(formatCallDuration(30)).toBe("menos de 1 min");

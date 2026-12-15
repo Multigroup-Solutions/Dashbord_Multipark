@@ -8,7 +8,8 @@ import { z } from "zod";
 import { sql } from "drizzle-orm";
 import { protectedProcedure, router } from "./_core/trpc";
 import { getDb, logActivity } from "./db";
-import { centralCallTotals, centralPersonHref, employeeFichaHref, parseContactRef } from "../shared/centralCalls";
+import { CENTRAL_CALL_MONTHS, centralPersonHref, employeeFichaHref, parseContactRef } from "../shared/centralCalls";
+import { lisbonMidnightUtcMs } from "../shared/lisbonDay";
 
 const superOnly = protectedProcedure.use(({ ctx, next }) => {
   if (ctx.user.role !== "super_admin") throw new TRPCError({ code: "FORBIDDEN", message: "Só o super admin gere a central." });
@@ -80,21 +81,26 @@ export const centralRouter = router({
    */
   myCalls: protectedProcedure
     .input(z.object({
-      days: z.number().int().min(1).max(366).default(7),
+      /** Um mês (Lisboa); sem mês → tudo. */
+      month: z.enum(CENTRAL_CALL_MONTHS.map((m) => m.value) as [string, ...string[]]).nullish(),
       direction: z.enum(["in", "out"]).nullish(),
       userId: z.number().int().positive().nullish(),
-    }).default({ days: 7 }))
+    }).default({}))
     .query(async ({ ctx, input }) => {
       const { requireAccess } = await import("./_core/access");
       // "own" → só as da própria pessoa; "national" (admin, super admin) → todas.
       const seesAll = requireAccess(ctx.user, "central", "view", { allowOwn: true }) === "national";
       const db = await dbOrThrow();
       const who = seesAll ? (input.userId ?? null) : ctx.user.id;
-      const since = utc(Date.now() - input.days * 86_400_000);
+      const month = CENTRAL_CALL_MONTHS.find((m) => m.value === input.month);
+      const where = sql`1 = 1 ${month ? sql`AND c.startedAt >= ${utc(lisbonMidnightUtcMs(month.from))} AND c.startedAt < ${utc(lisbonMidnightUtcMs(month.to))}` : sql``} ${who != null ? sql`AND c.userId = ${who}` : sql``} ${input.direction ? sql`AND c.direction = ${input.direction}` : sql``}`;
       const calls = rowsOf(await db.execute(sql`SELECT c.id, c.userId, c.direction, c.held, c.startedAt, c.durationS, c.phone, c.contactRef, u.name AS userName
           FROM central_calls c LEFT JOIN users u ON u.id = c.userId
-          WHERE c.startedAt >= ${since} ${who != null ? sql`AND c.userId = ${who}` : sql``} ${input.direction ? sql`AND c.direction = ${input.direction}` : sql``}
+          WHERE ${where}
           ORDER BY c.startedAt DESC LIMIT 500`));
+      // Os totais contam todas, não só as 500 da lista.
+      const t = rowsOf(await db.execute(sql`SELECT SUM(c.direction = 'in') AS nIn, SUM(c.direction = 'out') AS nOut, SUM(GREATEST(COALESCE(c.durationS, 0), 0)) AS durationS
+          FROM central_calls c WHERE ${where}`))[0];
       const contacts = await callContacts(db, calls.map((c) => (c.contactRef ? String(c.contactRef) : null)));
       // Só quem vê a coluna "Quem" (todas as chamadas) precisa de saber a ficha de cada pessoa.
       const fichas = seesAll ? await employeeOfUsers(db, calls.map((c) => Number(c.userId))) : new Map<number, number>();
@@ -109,7 +115,7 @@ export const centralRouter = router({
         durationS: c.durationS == null ? null : Number(c.durationS), phone: c.phone ? String(c.phone) : null,
         contact: c.contactRef ? contacts.get(String(c.contactRef)) ?? null : null,
       }));
-      return { seesAll, people, calls: rows, truncated: calls.length >= 500, totals: centralCallTotals(rows) };
+      return { seesAll, people, calls: rows, truncated: calls.length >= 500, totals: { in: Number(t?.nIn ?? 0), out: Number(t?.nOut ?? 0), durationS: Number(t?.durationS ?? 0) } };
     }),
 
   // ── "Integração CRM" do portal One Net (observação) ──

@@ -2903,7 +2903,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "Entregas (tarde): um cartão por tempo, com a mediana em grande, o p75 e a média por baixo e medido em X % (de quantas entregas há esse tempo).",
        "children": [],
        "container": false,
-       "chars": 3605
+       "chars": 3630
       },
       {
        "id": "atividade-diaria.md#o-que-se-passava-e-quem-trabalhou",
@@ -4587,10 +4587,10 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "slug": "o-que-mostra",
        "title": "O que mostra",
        "level": 4,
-       "summary": "Período (Hoje e ontem, 7, 30 ou 90 dias) e Todas / Recebidas / Feitas.",
+       "summary": "Tudo ou só um mês (Outubro, Novembro ou Dezembro de 2026), e Todas / Recebidas / Feitas.",
        "children": [],
        "container": false,
-       "chars": 821
+       "chars": 867
       }
      ]
     },
