@@ -70,12 +70,15 @@ describe("Central: as minhas chamadas (servidor)", () => {
 
   it("supervisor: só as suas, sem lista de pessoas", { timeout: 30_000 }, async () => {
     const { appRouter } = await import("./routers");
-    h.queries.length = 0;
-    const r = await appRouter.createCaller({ user: { id: 9, role: "supervisor" }, req: { headers: {} }, res: {} } as any).central.myCalls({});
+    h.queries.length = 0; h.params.length = 0;
+    const r = await appRouter.createCaller({ user: { id: 9, role: "supervisor" }, req: { headers: {} }, res: {} } as any).central.myCalls({ userId: 5 });
     expect(r.seesAll).toBe(false);
     expect(r.people).toEqual([]);
     expect(r.calls[0]).toMatchObject({ direction: "in", durationS: 120, startedAt: "2026-10-07T10:00:00Z", contact: { kind: "Sem ficha" } });
-    expect(h.queries.find((q) => q.includes("FROM central_calls"))).toContain("AND c.userId = ?");
+    // a lista E os totais: só as da própria pessoa, mesmo que peça as de outra
+    const at = h.queries.map((x, i) => (x.includes("FROM central_calls") ? i : -1)).filter((i) => i >= 0);
+    expect(at).toHaveLength(2);
+    for (const i of at) { expect(h.queries[i]).toContain("AND c.userId = ?"); expect(h.params[i]).toEqual([9]); }
   });
 
   it("super admin: todas, com a lista de pessoas; condutor recusado", async () => {
@@ -100,7 +103,10 @@ describe("Central: as minhas chamadas (servidor)", () => {
     await caller.central.myCalls({ month: "2026-10" });
     const at = h.queries.map((x, i) => (x.includes("FROM central_calls") ? i : -1)).filter((i) => i >= 0);
     expect(at).toHaveLength(2); // a lista e os totais, com o mesmo filtro
-    for (const i of at) expect(h.params[i]).toEqual(["2026-09-30 23:00:00", "2026-11-01 00:00:00"]);
+    for (const i of at) {
+      expect(h.params[i]).toEqual(["2026-09-30 23:00:00", "2026-11-01 00:00:00"]);
+      expect(h.queries[i]).toContain("c.startedAt >= ? AND c.startedAt < ?");
+    }
     await expect(caller.central.myCalls({ month: "2027-01" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     CENTRAL_CALL_MONTHS.slice(1).forEach((m, i) => expect(m.from).toBe(CENTRAL_CALL_MONTHS[i].to));
     expect(src("client/src/pages/CentralPage.tsx")).toContain("useState<string | null>(null)");
