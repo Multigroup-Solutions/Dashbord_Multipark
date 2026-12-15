@@ -30,9 +30,10 @@ export const MAX_RESULT_BYTES = 4_000_000;
 
 /**
  * Leituras que nunca saem por aqui, mesmo sendo queries: as chaves de API
- * (gerir chaves por uma chave não faz sentido) e tudo o que trate de tokens.
+ * (gerir chaves por uma chave não faz sentido), tudo o que trate de tokens e os
+ * eventos do portal One Net (telefones de toda a empresa, por interpretar).
  */
-const DENY: RegExp[] = [/^apiKeys\./, /token/i, /^cashCheck\.confirmFileUrl$/];
+const DENY: RegExp[] = [/^apiKeys\./, /token/i, /^cashCheck\.confirmFileUrl$/, /^central\.onenet/];
 
 export type ProcedureType = "query" | "mutation" | "subscription";
 

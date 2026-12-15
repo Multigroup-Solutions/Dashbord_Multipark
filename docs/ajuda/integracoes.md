@@ -4,7 +4,7 @@ grupo: Sistema
 pagina: integracoes
 titulo: Integrações (estado das ligações externas)
 rotas: /integracoes
-palavras: central vodafone, tocar no dashboard, quem está a ligar, +351, click to call, one net, attendant console, consola, sugar crm, telefonemas, chamadas da central, windsor, aviso ao desligar, integração desligada, integrações, integracoes, ligações, testar ligação, estado desconhecido, sem problemas conhecidos, reautorização, religar, chave de cifra, google business, google ads, meta, whatsapp, gmail, zello, ia, gemini, drive, armazenamento, s3, base de dados, bd multipark, quem pode testar, limite de testes
+palavras: integração crm, portal one net, gestão de chamadas, eventos de todas as chamadas, teste de ligação, central vodafone, tocar no dashboard, quem está a ligar, +351, click to call, one net, attendant console, consola, sugar crm, telefonemas, chamadas da central, windsor, aviso ao desligar, integração desligada, integrações, integracoes, ligações, testar ligação, estado desconhecido, sem problemas conhecidos, reautorização, religar, chave de cifra, google business, google ads, meta, whatsapp, gmail, zello, ia, gemini, drive, armazenamento, s3, base de dados, bd multipark, quem pode testar, limite de testes
 ---
 # Integrações
 
@@ -53,6 +53,33 @@ Página **Integrações** (menu Sistema): um cartão por ligação externa — G
   - As chamadas que fazes pelos botões **Ligar** da dashboard não tocam: o aviso diz "a ligar".
   - Atender e desligar continua a ser **na consola**. Atender a partir da dashboard só com o Xsi, quando a Vodafone der o endereço certo.
 - **Desempenho**: as chamadas registadas pela consola contam para quem atendeu ou ligou: atendidas, feitas, perdidas (recebidas não atendidas), devolvidas (a 1.ª chamada feita para um número com uma perdida nas 24 h anteriores) e os minutos ao telefone. As internas (com colegas do RH ou de extensões) ficam registadas, mas não contam, exceto as do supervisor a ligar aos extras.
+
+### Eventos de todas as chamadas (Integração CRM do portal One Net)
+
+O portal One Net da Vodafone consegue avisar a dashboard das chamadas de **todos os números** da empresa, e não só das que passam na consola. A Vodafone não disse que dados manda. Por isso, por agora, a dashboard **só guarda e mostra** o que chega. Só o super admin vê e configura, no mesmo cartão (Integrações → Central Vodafone → **Eventos de todas as chamadas**).
+
+Para **ligar**, por esta ordem:
+1. Liga o interruptor **Central Vodafone: receber os eventos do portal One Net** (Definições → Automações; vem desligado).
+2. No cartão, carrega em **Gerar palavra-passe** e copia-a logo: só aparece **uma vez**. Se a perderes, gera outra; a antiga deixa de funcionar ao fim de 15 segundos. Só se a base de dados falhar nessa altura é que pode valer mais tempo, até 5 minutos.
+3. Entra no portal One Net:
+   - **Para o 1.º teste, um só número** (aconselhado): Números da empresa (ou Números de utilizadores) → o número → **Integração CRM**.
+   - **Para todos os números**: **Gestão de chamadas → Integração CRM**.
+4. Copia do cartão para o portal: o endereço para **IP de destino** (vai completo, com https e a porta), o **Nome de utilizador** e a **Palavra-passe**.
+5. Carrega em **Teste de ligação** e guarda no portal, se ele o pedir. Se o teste cá chegar, aparece na lista do cartão.
+6. Faz uma chamada para esse número e vê no cartão o que chegou.
+
+No cartão vês:
+- O estado: **Interruptor desligado**, **Falta gerar o acesso**, **À espera do 1.º evento**, **A receber** (com há quanto tempo chegou o último) ou **Sem avisos desde…** (o último já tem mais de 24 horas).
+- Os 50 pedidos mais recentes, com a hora de Lisboa. Com a lista à vista, atualiza-se sozinha de 10 em 10 segundos.
+  - **Evento**: trouxe dados. Aparecem com os nomes que a Vodafone lhes dá (nome = valor), incluindo os de utilizador e de chamada. A palavra-passe do portal e os campos que são mesmo segredos (palavra-passe, token, segredo…) aparecem como "[oculto]". Os campos que se chamam só "key", "sig" ou "pin" mostram o comprimento e, se forem compridos, os últimos 4 caracteres. O que for grande demais é cortado, e a linha diz que foi. Se vierem cabeçalhos fora do habitual, também aparecem.
+  - **Teste / sem dados**: entrou com a palavra-passe certa, mas sem parâmetros nem corpo.
+  - **Recusado**: não entrou (interruptor desligado, sem palavra-passe, palavra-passe errada ou outra forma de se identificar). A nota diz porquê; dos parâmetros só se guardam os nomes, nunca os valores. Nem todos aparecem: os iguais no mesmo minuto contam como um, e há um máximo por cada 10 minutos. "Sem credenciais, depois de já ter entrado" costuma ser normal: há sistemas que perguntam primeiro e só depois mandam a palavra-passe.
+
+**Avisos perdidos ou repetidos**: se a dashboard não conseguir guardar um aviso, ou se chegarem demasiados de uma vez, responde com erro. Quantos foram fica escrito na nota do pedido seguinte que se guardar ("antes deste, 3 avisos foram respondidos com erro neste servidor"). Se a base de dados nem deixar confirmar a palavra-passe, esses pedidos contam-se à parte ("sem se saber se ela estava certa"): podem ser avisos da Vodafone ou de um estranho. Não se contam os que chegam sem palavra-passe, com a errada ou com o interruptor desligado. A conta é feita por cada servidor e perde-se se ele reiniciar antes disso, por isso pode faltar algum. Em casos raros um aviso respondido com erro ficou mesmo guardado: se o portal o mandar outra vez, aparece duas vezes.
+
+**Os telefones ficam guardados**: cada aviso guarda os números que a Vodafone mandar. Por agora não há prazo definido para os apagar.
+
+**O que ainda não faz**: não interpreta os avisos, não os põe na lista de chamadas nem na página Central, não contam no Desempenho e não fazem tocar o dashboard. Isso só se faz depois de se ver o que a Vodafone manda.
 
 ### Xsi da One Net (todas as linhas, telemóveis incluídos)
 

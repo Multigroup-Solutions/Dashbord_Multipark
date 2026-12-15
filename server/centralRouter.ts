@@ -195,6 +195,29 @@ export const centralRouter = router({
     return testXsi();
   }),
 
+  // ── "Integração CRM" do portal One Net (observação) ──
+  /** Estado do recetor, acesso (nunca a palavra-passe) e os últimos 50 pedidos. */
+  onenetStatus: superOnly.query(async () => {
+    const { oneNetErrorMessage, oneNetView } = await import("./centralOneNet");
+    try { return await oneNetView(); } catch (e) { throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: oneNetErrorMessage(e) }); }
+  }),
+
+  /** Gera ou substitui o acesso do portal; devolve a palavra-passe UMA vez. */
+  onenetGenerate: superOnly
+    .input(z.object({ replace: z.boolean().default(false) }))
+    .mutation(async ({ ctx, input }) => {
+      const { generateOneNetCredential, oneNetErrorMessage } = await import("./centralOneNet");
+      let r: Awaited<ReturnType<typeof generateOneNetCredential>>;
+      // sem a causa: a mensagem do erro da BD traz os valores da consulta (o hash)
+      try { r = await generateOneNetCredential(ctx.user.id, input.replace); } catch (e) { throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `Não deu para gerar a palavra-passe. ${oneNetErrorMessage(e)}` }); }
+      if (!r.ok) throw new TRPCError({ code: "CONFLICT", message: r.reason === "race"
+        ? "Outra pessoa (ou outro separador) gerou uma palavra-passe ao mesmo tempo. Vale essa, não a deste pedido. Se não a tens, gera outra."
+        : "Já existe uma palavra-passe. Confirma que a queres substituir (a antiga deixa de funcionar)." });
+      await logActivity({ userId: ctx.user.id, action: r.replaced ? "update" : "create", entity: "central_onenet",
+        details: `Acesso "${r.username}" do portal One Net ${r.replaced ? "substituído (o anterior deixou de valer)" : "criado"}` }).catch(() => null);
+      return { username: r.username, password: r.password };
+    }),
+
   revokeAccount: superOnly
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ ctx, input }) => {

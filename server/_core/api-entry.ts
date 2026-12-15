@@ -12,6 +12,8 @@ import { createExternalApiRouter } from "../externalApi";
 import { createMcpApiRouter } from "../mcpApi";
 import { createCentralSugarRouter } from "../centralSugar";
 import { CENTRAL_SUGAR_BASE_PATH } from "../../shared/centralSugar";
+import { createCentralOneNetRouter } from "../centralOneNet";
+import { CENTRAL_ONENET_BASE_PATH } from "../../shared/centralOneNet";
 import { createWhatsappWebhookRouter } from "../whatsappWebhook";
 import { registerWhatsappCallStreamRoute } from "../whatsappCallStream";
 import { registerCentralRingStreamRoute } from "../centralRing";
@@ -39,6 +41,9 @@ app.use("/api/multipark/webhook", createMultiparkWebhookRouter({
     console.error('[MultiparkWebhook] recuperação adiada:', deliveryErrorCode(error));
   })),
 }));
+// Central Vodafone: avisos das chamadas do portal One Net ("Integração CRM").
+// Também antes do express.json: só se lê o corpo (até 64 KB) como veio.
+app.use(CENTRAL_ONENET_BASE_PATH, createCentralOneNetRouter());
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 registerInitialBookingPriceRoutes(app);
