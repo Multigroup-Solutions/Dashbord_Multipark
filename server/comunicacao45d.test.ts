@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { describe, expect, it, vi } from "vitest";
 import { can, grantFor, ROLES } from "../shared/access";
-import { centralCallTotals, formatCallDuration } from "../shared/centralSugar";
+import { centralCallTotals, formatCallDuration } from "../shared/centralCalls";
 
 const src = (p: string) => readFileSync(p, "utf8");
 
@@ -40,7 +40,7 @@ describe("Central: quem vê o quê", () => {
   });
   it("o servidor filtra pela própria pessoa quando o alcance não é nacional; só lê", () => {
     const r = src("server/centralRouter.ts");
-    const body = r.slice(r.indexOf("myCalls: protectedProcedure"), r.indexOf("/** Contas da dashboard para dar acesso"));
+    const body = r.slice(r.indexOf("myCalls: protectedProcedure"), r.indexOf("onenetStatus: superOnly"));
     expect(body).toContain('const seesAll = requireAccess(ctx.user, "central", "view", { allowOwn: true }) === "national";');
     expect(body).toContain("const who = seesAll ? (input.userId ?? null) : ctx.user.id;");
     expect(body).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/);
@@ -61,7 +61,6 @@ describe("Central: as minhas chamadas (servidor)", () => {
         h.queries.push(s);
         if (s.includes("FROM central_calls")) return [[{ id: 1, userId: 9, direction: "in", held: 0, startedAt: "2026-10-07 10:00:00", durationS: 120, phone: "+351913225918", contactRef: "tel-351913225918", userName: "Ana" }]];
         if (s.includes("FROM central_accounts a LEFT JOIN")) return [[{ userId: 9, name: "Ana" }]];
-        if (s.includes("FROM central_accounts")) return [[{ x: 1 }]];
         return [[]];
       },
     }),

@@ -106,7 +106,7 @@ function cityInput(over: Partial<ProbeCityInput> = {}): ProbeCityInput {
         { source: "whatsapp", atMs: at("07:58"), last9: "934567890", held: false, crmClientId: null, createdAtMs: null },
       ],
     },
-    staticBase: { centralSugarOn: true, excludedParks: 1, parks: 1, pgClockOffsetMs: 120 },
+    staticBase: { excludedParks: 1, parks: 1, pgClockOffsetMs: 120 },
     ...over,
   };
 }
@@ -148,7 +148,7 @@ describe("histogramas com caixas fixas", () => {
   });
   it("várias cidades: as definições (zonas, garagens) não se misturam", () => {
     const a = emptySondaResult("lisbon", [DAY]), b = emptySondaResult("porto", [DAY]);
-    a.s = { airportRadiusM: 1500, zones: [], centralSugarOn: true, excludedParks: 0, parks: 1, garages: [], pgClockOffsetMs: 0 };
+    a.s = { airportRadiusM: 1500, zones: [], excludedParks: 0, parks: 1, garages: [], pgClockOffsetMs: 0 };
     b.s = a.s;
     expect(mergeSondaResults([a]).s).not.toBeNull();
     expect(mergeSondaResults([a, b]).s).toBeNull();
@@ -538,7 +538,7 @@ function fakeDeps(o: { historyFails?: boolean; slowGps?: boolean } = {}) {
       if (/now\(\)/.test(sql)) return [{ now_utc: "2026-10-14 10:00:00.100" }] as any;
       return [];
     },
-    settings: async () => ({ airports: { lisbon: AIRPORT, porto: AIRPORT, faro: AIRPORT } as any, centralSugarOn: true, excludedParkIds: [] }),
+    settings: async () => ({ airports: { lisbon: AIRPORT, porto: AIRPORT, faro: AIRPORT } as any, excludedParkIds: [] }),
     calls: async () => cityInput().calls as ProbeCall[],
     crmPhones: async () => new Map([[DEL, { phones: ["+351912345678"], clientIds: [42] }]]),
     identity: async () => cityInput().resolveAgent,

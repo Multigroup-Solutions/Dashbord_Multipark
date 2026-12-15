@@ -2,20 +2,20 @@
  * Lote 45 — Central Vodafone: as chamadas que a consola de cada pessoa
  * registou (Jorge, 7 out 2026: "cada um vê as SUAS chamadas, nós vemos
  * todas"). Módulo "central": alcance próprio → só as minhas; admin e super
- * admin → todas, com filtro por pessoa. Só lê.
+ * admin → todas, com filtro por pessoa. Só lê. A consola deixou de as registar em
+ * dezembro de 2026: fica o histórico.
  */
 import { useState } from "react";
 import { Link } from "wouter";
 import { PhoneIncoming, PhoneOutgoing, PhoneCall, Loader2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { QueryErrorNote } from "@/components/QueryErrorNote";
 import { fmtPTDateTime } from "@/lib/lisbonTime";
 import { fmtPhone } from "@/components/crm/crmUi";
 import { telHref } from "@shared/phone";
-import { formatCallDuration } from "@shared/centralSugar";
+import { CENTRAL_CALLS_UNTIL_LABEL, formatCallDuration } from "@shared/centralCalls";
 
 const PERIODS = [
   { days: 1, label: "Hoje e ontem" },
@@ -66,11 +66,9 @@ export default function CentralPage() {
       {q.isError && <QueryErrorNote error={q.error} what="as chamadas" onRetry={() => q.refetch()} retrying={q.isFetching} />}
       {q.isLoading && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
 
-      {d && !d.seesAll && !d.hasAccount && (
-        <Card><CardContent className="p-4 text-sm text-muted-foreground">
-          Ainda não tens um acesso da consola da Vodafone. Quando o administrador te criar um (Integrações → Central Vodafone) e o puseres na tua consola, as tuas chamadas aparecem aqui.
-        </CardContent></Card>
-      )}
+      <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+        Só histórico: a consola da Vodafone registou chamadas até {CENTRAL_CALLS_UNTIL_LABEL}. As chamadas novas ainda não aparecem aqui.
+      </p>
 
       {d && (
         <>
@@ -127,7 +125,7 @@ export default function CentralPage() {
             </div>
           )}
           {d.truncated && <p className="text-xs text-muted-foreground">Mostram-se as 500 mais recentes. Escolhe um período mais curto para ver o resto.</p>}
-          <p className="text-xs text-muted-foreground">A consola regista a chamada quando termina; as não atendidas não chegam aqui (ficam na lista da consola).</p>
+          <p className="text-xs text-muted-foreground">A consola registava a chamada quando terminava; as não atendidas não chegavam aqui.</p>
         </>
       )}
     </div>

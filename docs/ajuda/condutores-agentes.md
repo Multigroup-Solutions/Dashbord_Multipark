@@ -97,11 +97,11 @@ Se durante meses os colegas entregam todos entre 13 e 17 min e um condutor demor
 
 ### Telefonemas, emails e horas do dia
 
-- **Telefonemas da central**: contam quando a consola da Vodafone os regista na dashboard (Integrações → Central Vodafone), para quem atendeu ou ligou. As chamadas internas (com colegas do RH ou de extensões) não contam, exceto as do supervisor a ligar aos extras (a chamar o pessoal). As chamadas do WhatsApp contam sempre.
+- **Telefonemas da central**: contam os que a consola da Vodafone registou na dashboard **até dezembro de 2026**, para quem atendeu ou ligou. Desde aí as chamadas da central já não entram, por isso os pontos de chamadas descem: não quer dizer que a pessoa tenha atendido menos. As chamadas internas (com colegas do RH ou de extensões) não contam, exceto as do supervisor a ligar aos extras (a chamar o pessoal). As chamadas do WhatsApp contam sempre.
   - **Perdidas**: recebidas que a pessoa não atendeu. Aparecem a vermelho, mas não contam nos pontos (a chamada toca em várias consolas).
   - **Devolvidas**: a 1.ª chamada feita para um número (ou contacto) que teve uma perdida nas 24 h anteriores, de quem quer que fosse a perdida. Ligar outra vez à mesma pessoa já não conta como devolvida.
-  - **Minutos ao telefone**: o tempo das atendidas e das feitas (a consola só manda minutos inteiros), mais o das chamadas do WhatsApp. Cada minuto vale 0,2 pontos (por omissão), além do que vale a chamada (0,5).
-  - Os telemóveis One Net (Xsi) ainda não entram.
+  - **Minutos ao telefone**: o tempo das atendidas e das feitas (a consola só mandava minutos inteiros), mais o das chamadas do WhatsApp. Cada minuto vale 0,2 pontos (por omissão), além do que vale a chamada (0,5).
+  - As chamadas dos telemóveis One Net não entram.
 - **Emails**: contam os enviados pela dashboard e os enviados da **caixa Gmail pessoal** de cada um (O meu email, com o Gmail ligado), cada email uma vez — um email mandado pela dashboard da própria caixa não conta a dobrar. Os enviados diretamente das caixas partilhadas (info@, reservas@…) fora da dashboard não têm autor e não contam.
 - **Atividade por hora do dia**: a que horas cada um trabalha mesmo, na hora de Lisboa.
   - Na aba, uma grelha com uma linha por pessoa (e "Toda a aba" em cima) e uma coluna por hora, das 0h às 23h: quanto mais escuro, mais ações nessa hora. **Cor por pessoa** = cada linha na sua escala (vê-se o padrão de cada um); **igual para todos** = a mesma escala (vê-se quem faz mais). Passa o rato (ou toca) numa célula para ver o número; **Ver em tabela** mostra todos os números. Aparecem as 25 pessoas com mais ações; **Mostrar todos** abre o resto.

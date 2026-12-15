@@ -20,7 +20,7 @@ import { isMultiparkDbConfigured, type SqlParam } from "./multiparkDb/client";
 import { describeReadFailure } from "./multiparkDb/read";
 import type { AirportsMap } from "../shared/pontoTerminal";
 import { operationalDayRangeUtc, lisbonDayOf } from "../shared/lisbonDay";
-import { last9 } from "../shared/centralXsi";
+import { last9 } from "../shared/centralCalls";
 import { matchCityKey } from "../shared/city";
 import { marketplaceOperated } from "../shared/multiparkParks";
 import { PROBE_CITIES, PROBE_CITY_LABELS, emptySondaResult, sondaLogLines, type ProbeCity, type SondaResult } from "../shared/sondaTempos";
@@ -62,7 +62,7 @@ export interface ProbeDeps {
   now: () => number;
   mpConfigured: () => boolean;
   mpQuery: MpQuery;
-  settings: () => Promise<{ airports: AirportsMap; centralSugarOn: boolean | null; excludedParkIds: string[] }>;
+  settings: () => Promise<{ airports: AirportsMap; excludedParkIds: string[] }>;
   /** chamadas RECEBIDAS (central e WhatsApp) em [from, to) UTC */
   calls: (fromUtc: string, toUtc: string) => Promise<ProbeCall[]>;
   /** reserva → telefones e fichas do CRM ligadas */
@@ -284,7 +284,7 @@ export async function runTimesProbe(input: { day: string; cities: ProbeCity[] },
     };
 
     // 1. Definições (nossa BD)
-    let settings: Awaited<ReturnType<ProbeDeps["settings"]>> = { airports: {} as AirportsMap, centralSugarOn: null, excludedParkIds: [] };
+    let settings: Awaited<ReturnType<ProbeDeps["settings"]>> = { airports: {} as AirportsMap, excludedParkIds: [] };
     try { settings = await deps.settings(); } catch (err) { console.warn("[sonda62] definições:", probeErrText(err)); fail("falhou: definições (usam-se as omissões)"); }
     if (!settings.airports || !Object.keys(settings.airports).length) {
       const { DEFAULT_TERMINAL_AIRPORTS } = await import("../shared/pontoTerminal");
@@ -448,7 +448,7 @@ export async function runTimesProbe(input: { day: string; cities: ProbeCity[] },
           airport: settings.airports[city] ?? null,
           global: first ? { gpsRows, filesPending, calls } : undefined,
           coordColumns: coordCols.map((c) => `${c.table}.${c.column} (${c.type})`),
-          staticBase: { centralSugarOn: settings.centralSugarOn, excludedParks: excludedCount.get(city) ?? 0, parks: cityParks.size, pgClockOffsetMs },
+          staticBase: { excludedParks: excludedCount.get(city) ?? 0, parks: cityParks.size, pgClockOffsetMs },
           truncated: out.truncated,
           failures: [...out.failures],
           unavailable: { ...down },
@@ -490,17 +490,13 @@ export function defaultProbeDeps(): ProbeDeps {
       return rows as any;
     },
     settings: async () => {
-      const [{ loadTerminalAirports }, { getSetting }, { ensureFeatureFlagOverrides, isFeatureEnabled }, { automationFlagDefault }, { CENTRAL_SUGAR_FLAG }] = await Promise.all([
-        import("./pontoTerminal"), import("./appSettings"), import("./_core/featureFlags"), import("../shared/appSettings"), import("../shared/centralSugar"),
-      ]);
+      const [{ loadTerminalAirports }, { getSetting }] = await Promise.all([import("./pontoTerminal"), import("./appSettings")]);
       const airports = await loadTerminalAirports();
       const excluded = ((await getSetting("operations.excludedParks").catch(() => [])) as string[] | null) ?? [];
-      let centralSugarOn: boolean | null = null;
-      try { await ensureFeatureFlagOverrides(); centralSugarOn = isFeatureEnabled(CENTRAL_SUGAR_FLAG, { defaultEnabled: automationFlagDefault(CENTRAL_SUGAR_FLAG) }); } catch { centralSugarOn = null; }
-      return { airports, centralSugarOn, excludedParkIds: excluded };
+      return { airports, excludedParkIds: excluded };
     },
     calls: async (fromUtc, toUtc) => {
-      const [{ getDb }, { sql }, { parseContactRef }] = await Promise.all([import("./db"), import("drizzle-orm"), import("../shared/centralSugar")]);
+      const [{ getDb }, { sql }, { parseContactRef }] = await Promise.all([import("./db"), import("drizzle-orm"), import("../shared/centralCalls")]);
       const db = await getDb();
       if (!db) throw new Error("BD indisponível");
       const out: ProbeCall[] = [];

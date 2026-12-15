@@ -35,7 +35,7 @@ import { MOVEMENT_GARAGE_KEYS, MOVEMENT_PATTERNS, classifyMovement, posixToJs, t
 import { garageFit } from "./garageFit";
 import { matchKey } from "./textKey";
 import { zelloKey } from "./zelloKey";
-import { last9 } from "./centralXsi";
+import { last9 } from "./centralCalls";
 import { lisbonHourOf, operationalDayOf } from "./lisbonDay";
 
 // ─── Parâmetros (§11.1; P0 de 29 set–12 out 2026) ───────────────────────────
@@ -108,7 +108,7 @@ export const DEFAULT_SERVICE_TARGET_MINUTES = 15;
 export const DEFAULT_PICKUP_T2_TARGET_MINUTES = 15;
 export const SERVICE_TIMES_SINCE_DEFAULT = "2026-04-03";
 export const SERVICE_TIMES_GPS_SINCE_DEFAULT = "2026-09-15";
-/** Chamadas só existem desde a consola (lote 39a). */
+/** Chamadas só existem desde a consola (lote 39a); as da consola acabam em dezembro de 2026, as do WhatsApp continuam. */
 export const SERVICE_CALLS_SINCE = "2026-10-06";
 
 // ─── Estados ────────────────────────────────────────────────────────────────
