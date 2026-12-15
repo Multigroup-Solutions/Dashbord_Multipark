@@ -189,12 +189,12 @@ async function readBody(req: Request, res: Response): Promise<{ text: string; no
  * Guarda a marca de um pedido recusado: esquema e NOMES, nunca valores. Com
  * deduplicação (1 min) e teto, para um estranho não encher a BD. Nunca falha.
  */
-async function logAttempt(req: Request, res: Response, status: number, reason: string | null): Promise<void> {
+async function logAttempt(req: Request, res: Response, status: number, reason: string | null, ok: boolean): Promise<void> {
   try {
     const now = Date.now();
     const ip = ipOf(req);
     const query = parsePairs(rawQueryOf(req.url)).map(([k]) => k);
-    const how = describeAttempt({ authorization: req.headers.authorization, headerNames: Object.keys(req.headers), paramNames: query });
+    const how = ok ? "credencial certa" : describeAttempt({ authorization: req.headers.authorization, headerNames: Object.keys(req.headers), paramNames: query });
     // Quem já entrou há pouco e volta a bater sem credenciais está só à espera do convite: não é uma tentativa
     if (status === 401 && how === "sem credenciais" && now - (lastGood.get(ip) ?? -Infinity) < ONENET_FAIL_WINDOW_MS) return;
     const path = attemptPath(req.path);
@@ -234,20 +234,20 @@ async function handle(req: Request, res: Response): Promise<unknown> {
 
   if (!["GET", "HEAD", "POST"].includes(req.method)) {
     res.setHeader("Allow", "GET, HEAD, POST");
-    await logAttempt(req, res, 405, "método não aceite");
+    await logAttempt(req, res, 405, "método não aceite", ok);
     return text(res, 405, "Método não aceite.");
   }
   if (!state.enabled) {
-    await logAttempt(req, res, 503, ok ? "interruptor desligado (credencial certa)" : "interruptor desligado");
+    await logAttempt(req, res, 503, "interruptor desligado", ok);
     return text(res, 503, "Desligado.");
   }
 
   if (!ok) {
-    // Com credenciais erradas: ao fim de algumas, 429. Sem credenciais: 401 até ao teto folgado (ver o topo do ficheiro).
-    const wrong = !!req.headers.authorization;
-    if (wrong && hit(`fail|${ip}`, ONENET_FAIL_WINDOW_MS, now) > ONENET_FAIL_MAX) return tooMany(res, ONENET_FAIL_WINDOW_MS / 1000);
+    // Utilizador/palavra-passe errados: ao fim de alguns, 429. Sem credenciais (ou com outro esquema, que pode
+    // passar a Basic depois do convite): 401 até ao teto folgado (ver o topo do ficheiro).
+    if (given && hit(`fail|${ip}`, ONENET_FAIL_WINDOW_MS, now) > ONENET_FAIL_MAX) return tooMany(res, ONENET_FAIL_WINDOW_MS / 1000);
     if (hit(`anon|${ip}`, ONENET_RATE_WINDOW_MS, now) > ONENET_RATE_MAX) return tooMany(res, ONENET_RATE_WINDOW_MS / 1000);
-    await logAttempt(req, res, 401, state.config ? null : "ainda não há palavra-passe gerada");
+    await logAttempt(req, res, 401, state.config ? null : "ainda não há palavra-passe gerada", false);
     res.setHeader("WWW-Authenticate", 'Basic realm="Multipark"');
     return text(res, 401, "Autenticação necessária.");
   }

@@ -19,6 +19,7 @@ import {
 import { toast } from "sonner";
 import { fmtPTDateTime } from "@/lib/lisbonTime";
 import { Copy, KeyRound, PhoneCall, PhoneIncoming, PhoneMissed, PhoneOutgoing } from "lucide-react";
+import { CentralOneNetSection } from "./CentralOneNetSection";
 import { CentralXsiSection } from "./CentralXsiSection";
 
 const copy = (t: string) => navigator.clipboard?.writeText(t).then(() => toast.success("Copiado."), () => toast.error("Não deu para copiar."));
@@ -147,6 +148,9 @@ export function CentralVodafoneCard() {
             ))}
           </div>
         </div>
+
+        {/* avisos das chamadas de todos os números, do portal One Net (observação) */}
+        <CentralOneNetSection />
 
         {/* 40a: Xsi da One Net (todas as linhas, telemóveis incluídos) */}
         <CentralXsiSection />

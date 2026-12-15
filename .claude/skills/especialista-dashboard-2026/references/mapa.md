@@ -491,7 +491,7 @@ O estado de todas aparece em `server/integrationsStatus.ts` (ids: database, gmai
   - Google Ads (`server/integrations/googleAds/`; GOOGLE_ADS_CLICK_SYNC) e Meta Ads (`server/integrations/meta/`).
   - Web & SEO (`server/webAnalytics/`; AI_WEB_INSIGHT, AI_PAGESPEED_EXPLAIN).
   - Google Tarefas/Calendário/Contactos (`server/google/*`).
-  - Central Vodafone (`centralRouter.ts`, centralRing, centralXsi, centralSugar; CENTRAL_RING, CENTRAL_SUGAR).
+  - Central Vodafone (`centralRouter.ts`, centralRing, centralXsi, centralSugar, centralOneNet; CENTRAL_RING, CENTRAL_SUGAR, CENTRAL_ONENET).
   - Webhook Multipark (`server/multiparkWebhook.ts`, `bookingDeliveryQueue.ts`).
 
 ---

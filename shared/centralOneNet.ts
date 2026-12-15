@@ -132,7 +132,7 @@ export function redactText(text: string): string {
   return text
     .replace(/(<([\w:.-]+)(?:\s[^<>]*)?>)([^<]+)/g, (all, tag: string, name: string) => (looksLikeCredential(name) ? `${tag}${ONENET_HIDDEN}` : all))
     .replace(/(name="([^"]*)"[^\r\n]*(?:\r?\n[^\r\n]+)*\r?\n\r?\n)([\s\S]*?)(?=\r?\n--)/g, (all, head: string, name: string) => (looksLikeCredential(name) ? `${head}${ONENET_HIDDEN}` : all))
-    .replace(/(["']?)([\p{L}\w.-]{1,60})\1(\s{0,5}[=:]\s{0,5})("[^"]*"|'[^']*'|[^\s&;,<>"']+)/gu, (all, q: string, name: string, sep: string) => (looksLikeCredential(name) ? `${q}${name}${q}${sep}${ONENET_HIDDEN}` : all));
+    .replace(/(["']?)([\p{L}\w.-]{1,60})\1(\s{0,5}[=:]\s{0,5})("[^"]*"|'[^']*'|(?:(?:basic|bearer|digest)\s+)?[^\s&;,<>"']+)/giu, (all, q: string, name: string, sep: string) => (looksLikeCredential(name) ? `${q}${name}${q}${sep}${ONENET_HIDDEN}` : all));
 }
 
 // ─── Redação e tetos ────────────────────────────────────────────────────────
@@ -195,7 +195,7 @@ export function describeAttempt(input: { authorization: unknown; headerNames: st
   if (scheme === "Basic") parts.push(parseBasicAuth(input.authorization) ? "Basic com credencial errada" : "Basic mal formado");
   else if (scheme) parts.push(`esquema ${scheme} (só se aceita Basic)`);
   const headers = input.headerNames.map((h) => h.toLowerCase())
-    .filter((h) => h !== "authorization" && !/^(x-vercel-|x-forwarded-|x-real-|x-railway-|sec-)/.test(h) && looksLikeCredential(h)).slice(0, 5).map((h) => clip(h, 40));
+    .filter((h) => h !== "authorization" && h !== "user-agent" && !/^(x-vercel-|x-forwarded-|x-real-|x-railway-|sec-)/.test(h) && looksLikeCredential(h)).slice(0, 5).map((h) => clip(h, 40));
   if (headers.length) parts.push(`cabeçalhos com ar de credencial: ${headers.join(", ")}`);
   const params = [...new Set(input.paramNames.filter(looksLikeCredential).map(attemptName))].slice(0, 5);
   if (params.length) parts.push(`parâmetros com ar de credencial: ${params.join(", ")}`);
