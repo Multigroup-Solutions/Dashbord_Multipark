@@ -57,11 +57,14 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+const none0 = { type: "FeatureCollection", features: [] };
 const BAD: Array<[string, { status: number; body: string }, RegExp]> = [
   ["500 em JSON", J(500, { status: "Internal error", code: "500" }), /HTTP 500 \(500 Internal error\)/],
   ["500 com um GeoJSON vazio", J(500, none), /HTTP 500/],
   ["502 em HTML", J(502, "<html>Bad gateway</html>"), /HTTP 502 sem JSON/],
   ["200 com erro da API", J(200, { status: "User not found", code: "404" }), /com erro \(404 User not found\)/],
+  ["200 só com o status errado", J(200, { ...none0, status: "Internal error" }), /com erro \(Internal error\)/],
+  ["200 só com o code errado", J(200, { ...none0, code: "500" }), /com erro \(500\)/],
   ["200 com { error }", J(200, { error: "x" }), /com erro/],
   ["200 noutro formato", J(200, { foo: 1 }), /formato inesperado/],
   ["200 com posições fora do GeoJSON", J(200, { status: "OK", code: "200", locations: [{}] }), /formato inesperado/],

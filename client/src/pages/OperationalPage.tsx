@@ -546,12 +546,15 @@ function DriverHistoryTab({ speedTarget, onSpeedTarget }: { speedTarget: SpeedTa
     try {
       let afterId: number | undefined;
       let processed = 0;
+      const failed = new Set<string>();
       for (let round = 0; round < 10; round++) {
-        const r = await collectMut.mutateAsync({ date: selectedDate, resplit: mode === "resplit", afterId });
+        const r = await collectMut.mutateAsync({ date: selectedDate, resplit: mode === "resplit", afterId, skip: failed.size ? Array.from(failed) : undefined });
         processed += r.driversProcessed;
+        for (const u of r.failed) failed.add(u);
         if (r.errors?.length) toast.warning(`${r.errors.length} erro(s): ${r.errors.slice(0, 2).join("; ")}`);
         if (r.done) {
-          toast.success(mode === "collect" ? `Recolha concluída: ${processed} motoristas` : `Re-divisão concluída: ${processed} linhas`);
+          if (failed.size && !processed) toast.error(`Nada recolhido: ${failed.size} conta(s) falharam. Ficou o que havia.`);
+          else toast.success(mode === "collect" ? `Recolha concluída: ${processed} motoristas${failed.size ? `, ${failed.size} conta(s) por recolher` : ""}` : `Re-divisão concluída: ${processed} linhas`);
           break;
         }
         afterId = r.nextAfterId ?? undefined;

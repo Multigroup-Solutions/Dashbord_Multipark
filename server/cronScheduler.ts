@@ -303,7 +303,7 @@ async function runOne(spec: TickJobSpec, plan: TickPlan, owner: string, deadline
   const outcome = cronOutcome(run.httpStatus, run.body);
   const done = run.done ?? run.body?.done !== false;
   const finishedAt = Date.now();
-  const next = applyOutcome(spec, prev, { ok: outcome.ok, done, cursor: run.cursor ?? null, error: outcome.error, startedAt, finishedAt, skipped: outcome.ok ? skippedReason(run.body) : null });
+  const next = applyOutcome(spec, prev, { ok: outcome.ok, done, cursor: run.cursor ?? null, error: outcome.error, startedAt, finishedAt, skipped: outcome.ok ? skippedReason(run.body) : null, giveUp: run.giveUp });
   try { await saveState(next, owner); } catch (err: any) {
     console.warn(`[cron tick] ${spec.key}: gravar estado falhou:`, String(err?.message ?? err).slice(0, 160));
   }

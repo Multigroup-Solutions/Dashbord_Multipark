@@ -1633,7 +1633,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
         "condutores-agentes.md#quando-a-leitura-falha"
        ],
        "container": false,
-       "chars": 2013
+       "chars": 2051
       },
       {
        "id": "condutores-agentes.md#excessos-de-velocidade-gps-do-zello",
@@ -5596,7 +5596,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "Reservas: as páginas (Reservas do dia, ficha da reserva, Ocorrências, Avaliação, Extras-Dia, Parcerias) leem a BD da Multipark ao vivo — nada é copiado por…",
        "children": [],
        "container": false,
-       "chars": 14403
+       "chars": 14599
       },
       {
        "id": "agendador.md#ler-o-cartao-agendador-definicoes-estado-so-super-admin",
