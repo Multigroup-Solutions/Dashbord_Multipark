@@ -124,4 +124,25 @@ describe("ensureRecentSchema (BD falsa)", () => {
       warn.mockRestore();
     }
   });
+
+  it("BD sem ligações livres: pára na 1.ª instrução, sem passos de dados, e diz que ficou por fazer", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      for (const err of [
+        Object.assign(new Error("Failed query"), { cause: { code: "ER_CON_COUNT_ERROR", message: "Too many connections" } }),
+        Object.assign(new Error("connect"), { code: "ETIMEDOUT" }),
+      ]) {
+        let tries = 0;
+        data.calls = [];
+        warn.mockClear();
+        expect(await ensureRecentSchema({ execute: async () => { tries++; throw err; } })).toBe(false);
+        expect(tries).toBe(1);
+        expect(data.calls).toEqual([]);
+        expect(warn).toHaveBeenCalledTimes(1);
+      }
+      expect(await ensureRecentSchema({ execute: async () => [] })).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });

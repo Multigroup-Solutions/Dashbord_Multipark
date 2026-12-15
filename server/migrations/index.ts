@@ -218,14 +218,22 @@ export const SCHEMA_MIGRATION_IDS: readonly string[] = SCHEMA_MIGRATIONS.map(([i
 
 type Executor = { execute: (q: any) => Promise<unknown> };
 
+/** O servidor da BD não aceitou a ligação: a instrução nem chegou lá (e a seguinte também não chega). */
+const CANNOT_CONNECT = new Set(["ER_CON_COUNT_ERROR", "ER_TOO_MANY_USER_CONNECTIONS", "ECONNREFUSED", "ETIMEDOUT", "EHOSTUNREACH", "ENOTFOUND", "EAI_AGAIN"]);
+
 /**
  * Aplica (idempotente, uma vez por processo) as migrations cujo SCHEMA drizzle
  * já referencia colunas/tabelas novas — senão `select()` parte com "Unknown
  * column" antes de alguém carregar no botão DB:NNNN. Limitado às migrations que
  * introduzem schema lido no arranque (0050 extras_availability, 0051 threading).
  * Os botões manuais continuam a existir; isto é só uma rede de segurança.
+ *
+ * Devolve false se parou por a BD não aceitar ligações (o `getDb` volta a
+ * tentar mais tarde). Dez 2026: com o MySQL cheio, cada instância nova
+ * continuava pelas ~870 instruções, cada uma a pedir uma ligação nova: eram
+ * centenas de milhares de tentativas por dia, e a BD não recuperava.
  */
-export async function ensureRecentSchema(db: Executor): Promise<void> {
+export async function ensureRecentSchema(db: Executor): Promise<boolean> {
   try {
     const mods = (await Promise.all(SCHEMA_MIGRATIONS.map(([, load]) => load()))).map((m) => ({ s: m.statements, ok: m.idempotentErrors }));
     for (const { s, ok } of mods) {
@@ -237,6 +245,10 @@ export async function ensureRecentSchema(db: Executor): Promise<void> {
           // MySQL vem em `cause.code`; sem isto TODAS as migrações já aplicadas
           // faziam warning em cada arranque.
           const code = err?.code ?? err?.cause?.code;
+          if (CANNOT_CONNECT.has(code)) {
+            console.warn("[Schema ensure] parado: a base de dados não aceita ligações", code);
+            return false;
+          }
           if (!(code && ok.has(code))) {
             console.warn("[Schema ensure]", code ?? "ERR", String(err?.cause?.message ?? err?.message ?? err).slice(0, 160));
           }
@@ -299,4 +311,5 @@ export async function ensureRecentSchema(db: Executor): Promise<void> {
   } catch (err: any) {
     console.warn("[Schema ensure] 0680 (tolerância da velocidade) falhou:", String(err?.cause?.message ?? err?.message ?? err).slice(0, 160));
   }
+  return true;
 }
