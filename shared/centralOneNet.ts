@@ -110,7 +110,10 @@ function flattenJson(v: unknown, path: string, out: OneNetPair[], depth: number)
   if (v && typeof v === "object" && depth < 8) {
     const entries = Object.entries(v as Record<string, unknown>);
     if (!entries.length) out.push([path || ONENET_RAW_BODY, Array.isArray(v) ? "[]" : "{}"]);
-    for (const [k, x] of entries) flattenJson(x, path ? `${path}.${k}` : k, out, depth + 1);
+    // {"name":"password","value":"…"}: quem diz que é um segredo é o "name"
+    const label = entries.find(([k, x]) => /^name$/i.test(k) && typeof x === "string")?.[1];
+    const secret = typeof label === "string" && fieldRule(label) === "hide";
+    for (const [k, x] of entries) flattenJson(secret && /^value$/i.test(k) ? ONENET_HIDDEN : x, path ? `${path}.${k}` : k, out, depth + 1);
     return;
   }
   // Mais fundo que isto fica só o aviso: em texto corrido podia levar uma credencial
@@ -134,7 +137,7 @@ export function parseBody(text: string, contentType: string): OneNetPair[] {
 }
 
 /** Cabeçalhos de qualquer pedido HTTP, os das credenciais e os que a Vercel, o Railway ou um proxy acrescentam (alguns com o IP ou com segredos). */
-const USUAL_HEADERS = /^(authorization|cookie|set-cookie|host|connection|keep-alive|accept|accept-.*|user-agent|content-type|content-length|content-encoding|transfer-encoding|cache-control|pragma|date|expect|te|trailer|upgrade|upgrade-insecure-requests|priority|dnt|via|forwarded|if-.*|proxy-.*|sec-.*|cf-.*|cdn-.*|x-vercel-.*|x-now-.*|x-railway-.*|x-middleware-.*|x-matched-path|x-invocation-id|x-forwarded(-.*)?|x-real-ip|x-request-start|x-client-ip|x-cluster-client-ip|true-client-ip|fastly-client-ip)$/;
+const USUAL_HEADERS = /^(authorization|cookie|set-cookie|host|connection|keep-alive|accept|accept-.*|user-agent|content-type|content-length|content-encoding|transfer-encoding|cache-control|pragma|date|expect|te|trailer|upgrade|upgrade-insecure-requests|priority|dnt|via|forwarded|if-.*|proxy-.*|sec-.*|cf-.*|cdn-.*|x-vercel-.*|x-now-.*|x-railway-.*|x-middleware-.*|x-matched-path|x-invocation-id|x-forwarded(-.*)?|x-real-ip|x-request-start|x-client-ip|x-cluster-client-ip|true-client-ip|fastly-client-ip|client-ip|x-original-forwarded-for|x-envoy-.*|x-amzn-trace-id|x-request-id|traceparent|tracestate|baggage)$/;
 /** Só os cabeçalhos fora do habitual: podem trazer dados da chamada. PURA. */
 export function unusualHeaders(headers: Record<string, string | string[] | undefined>): OneNetPair[] {
   const out: OneNetPair[] = [];
@@ -160,8 +163,9 @@ function leafName(name: string): string {
 }
 /** O que o ecrã mostra do valor deste campo: "hide" (segredo), "mask" (key, sig ou pin sozinhos) ou "show". PURA. */
 export function fieldRule(name: string): "hide" | "mask" | "show" {
-  const leaf = leafName(name).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "").replace(/\d+$/, "");
-  if (/(password|passwd|pwd|pass|passcode|passphrase|palavrapasse|secret|segredo|token|authorization|apikey|accesskey|privatekey)$|^senha$/.test(leaf) && !/(com|by)pass$/.test(leaf)) return "hide";
+  // só o fim do nome: um nome enorme prendia o servidor
+  const leaf = leafName(name.slice(-200)).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "").replace(/\d+$/, "");
+  if (/((password|passwd|pwd|pass)(hash)?|psw|passcode|passphrase|palavrapasse|senha|secret|segredo|token|jwt|cookie|credentials|authorization|(api|access|private|secret|auth)key)$|^(user)?pw$/.test(leaf) && !/(com|by)pass$/.test(leaf)) return "hide";
   return /^(key|sig|pin)$/.test(leaf) ? "mask" : "show";
 }
 /** O valor como se guarda. Mascarado: comprimento e últimos 4 (num valor curto, só o comprimento). PURA. */
@@ -180,6 +184,8 @@ export function shownValue(name: string, value: string): string {
  */
 function redactXml(text: string): string {
   if (!text.includes("<")) return text;
+  // <param name="password" value="…"/> e <field name="password">…</field>: conta o atributo "name"
+  const attr = (attrs: string, name: RegExp) => { const a = name.exec(attrs); return a ? a[1] ?? a[2] ?? "" : null; };
   const re = /<!\[CDATA\[|<!--|<(\/?)([\w:.-]{1,100})(?=[\s/>])([^<>]*)>/g;
   let out = "";
   let pos = 0;
@@ -202,10 +208,14 @@ function redactXml(text: string): string {
       if (text.slice(pos, m.index).trim()) out += ONENET_HIDDEN;
       pos = m.index;
       open = null;
-    } else if (!closing && !empty && fieldRule(m[2]) === "hide") {
-      out += text.slice(pos, re.lastIndex);
+    } else if (!closing) {
+      const named = fieldRule(attr(m[3], /\sname=(?:"([^"]*)"|'([^']*)')/i) ?? "") === "hide";
+      const inValue = named && attr(m[3], /\svalue=(?:"([^"]*)"|'([^']*)')/i) !== null;
+      if (!inValue && (empty || !(named || fieldRule(m[2]) === "hide"))) continue;
+      const tag = inValue ? m[0].replace(/(\svalue=)(?:"[^"]*"|'[^']*')/i, `$1"${ONENET_HIDDEN}"`) : m[0];
+      out += text.slice(pos, m.index) + tag;
       pos = re.lastIndex;
-      open = { name: m[2], depth: 1 };
+      if (!empty && !inValue) open = { name: m[2], depth: 1 };
     }
   }
   return out + (open ? ONENET_HIDDEN : text.slice(pos));
@@ -252,7 +262,7 @@ export function buildParams(input: { query: OneNetPair[]; headers?: OneNetPair[]
     const out: OneNetPair[] = [];
     for (const [k, v] of pairs) {
       if (n >= ONENET_LIMITS.params || total >= ONENET_LIMITS.total) { cut = true; break; }
-      const safeName = hide(k);
+      const safeName = hide(k.slice(0, 5000)); // muito acima do que se guarda (100)
       const safeValue = shownValue(k, hide(v));
       const name = clip(safeName, ONENET_LIMITS.name);
       const value = clip(safeValue, Math.min(k === ONENET_RAW_BODY ? ONENET_LIMITS.total : ONENET_LIMITS.value, ONENET_LIMITS.total - total));

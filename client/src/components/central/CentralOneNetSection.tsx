@@ -147,11 +147,16 @@ export function CentralOneNetSection() {
           <div className="text-xs font-medium">Últimos pedidos recebidos</div>
           <div className="text-[11px] text-muted-foreground">
             {d.events24h} {d.events24h === 1 ? "evento" : "eventos"} nas últimas 24 h{d.lastTestAt ? ` · último teste sem dados ${fmtPTDateTime(d.lastTestAt)}` : ""}. Mostram-se os 50 mais recentes.
-            Dos pedidos recusados só se guardam os nomes dos parâmetros.
+            Dos parâmetros dos pedidos recusados só se guardam os nomes.
           </div>
           {d.lostHere > 0 && (
             <div className="text-xs text-amber-700 dark:text-amber-400">
               Este servidor respondeu com erro a {d.lostHere} {d.lostHere === 1 ? "aviso" : "avisos"} com a palavra-passe certa. Fica anotado no próximo pedido que se guardar.
+            </div>
+          )}
+          {d.unsureHere > 0 && (
+            <div className="text-xs text-amber-700 dark:text-amber-400">
+              Este servidor respondeu com 503 a {d.unsureHere} {d.unsureHere === 1 ? "pedido" : "pedidos"} com palavra-passe, sem se saber se ela estava certa: a base de dados não respondeu.
             </div>
           )}
           {d.rows.length === 0 ? <div className="rounded-md border p-2 text-xs text-muted-foreground">Ainda não chegou nada.</div> : (

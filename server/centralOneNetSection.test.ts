@@ -17,7 +17,7 @@ import { CentralOneNetSection } from "../client/src/components/central/CentralOn
 
 const NOW = Date.parse("2026-12-15T12:00:00Z");
 const data = (over: object = {}) => ({ enabled: true, hasCredential: true, username: "multipark-onenet", credentialAt: "2026-12-14T10:00:00Z", basePath: "/api/central/onenet", cacheSeconds: 15, staleMinutes: 5,
-  lostHere: 0, events24h: 0, lastEventAt: null, lastTestAt: null, rows: [], ...over });
+  lostHere: 0, unsureHere: 0, events24h: 0, lastEventAt: null, lastTestAt: null, rows: [], ...over });
 const ok = (over: object = {}) => ({ data: data(over), isLoading: false, isError: false, error: null, isFetching: false, dataUpdatedAt: NOW, refetch: vi.fn() });
 let root: Root;
 let host: HTMLDivElement;
@@ -50,11 +50,11 @@ describe("secção dos eventos do portal One Net", () => {
   });
 
   it("mostra o que chegou como texto, os cabeçalhos, a nota e os avisos perdidos", async () => {
-    const t = await render(ok({ lostHere: 3, rows: [{ id: 1, at: "2026-12-15T11:59:00Z", kind: "evento", method: "GET", path: "/", status: 200, client: "X/1", note: "antes deste, 2 avisos foram respondidos com erro neste servidor",
+    const t = await render(ok({ lostHere: 3, unsureHere: 1, rows: [{ id: 1, at: "2026-12-15T11:59:00Z", kind: "evento", method: "GET", path: "/", status: 200, client: "X/1", note: "antes deste, 2 avisos foram respondidos com erro neste servidor",
       query: [["userId", "<img src=x>"]], body: [["call.from", "912"]], headers: [["x-call-id", "7"]], names: [], cut: true }] }));
-    for (const x of ["userId = <img src=x>", "call.from = 912", "cabeçalho x-call-id = 7", "antes deste, 2 avisos", "respondeu com erro a 3 avisos", "foi cortado"]) expect(t).toContain(x);
+    for (const x of ["userId = <img src=x>", "call.from = 912", "cabeçalho x-call-id = 7", "antes deste, 2 avisos", "respondeu com erro a 3 avisos", "respondeu com 503 a 1 pedido com palavra-passe, sem se saber", "Dos parâmetros dos pedidos recusados só se guardam os nomes", "foi cortado"]) expect(t).toContain(x);
     expect(host.querySelector("img")).toBeNull();
-    expect(await render(ok())).not.toContain("respondeu com erro");
+    expect(await render(ok())).not.toMatch(/respondeu com/);
   });
 
   it("gerar: a 1.ª é direta; substituir pede confirmação; a palavra-passe só aparece até se fechar", async () => {

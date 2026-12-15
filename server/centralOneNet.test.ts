@@ -21,6 +21,11 @@ const h = vi.hoisted(() => ({
   hangInsert: false,
   hangState: false,
   failState: false,
+  /** Erros das próximas leituras do estado, por ordem. */
+  stateErrors: [] as string[],
+  /** Segura a resposta da leitura do estado (já com os valores de quando foi pedida). */
+  stateGate: null as Promise<void> | null,
+  waited: 0,
   insertErrors: [] as string[],
   /** Um INSERT que só responde quando o teste quiser. */
   insertGate: null as Promise<never> | null,
@@ -41,9 +46,12 @@ const fakeDb = {
     if (h.noTable && /central_onenet/.test(sql)) throw dbError("ER_NO_SUCH_TABLE", params);
     if (/AS flag/.test(sql)) {
       if (h.hangState) return new Promise(() => undefined);
-      if (h.failState) throw dbError("PROTOCOL_CONNECTION_LOST", params);
+      const code = h.failState ? "PROTOCOL_CONNECTION_LOST" : h.stateErrors.shift();
+      if (code) throw dbError(code, params);
       expect(params).toEqual(["flag.CENTRAL_ONENET"]);
-      return [[{ flag: h.flag ?? null, username: h.config?.username ?? null, secretHash: h.config?.secretHash ?? null, updatedAt: h.config?.updatedAt ?? null }]];
+      const row = [[{ flag: h.flag ?? null, username: h.config?.username ?? null, secretHash: h.config?.secretHash ?? null, updatedAt: h.config?.updatedAt ?? null }]];
+      await h.stateGate;
+      return row;
     }
     if (/INSERT INTO central_onenet_events/.test(sql)) {
       if (h.hangInsert) return h.insertGate ?? new Promise(() => undefined);
@@ -88,6 +96,7 @@ vi.mock("./db", async (orig) => ({
   },
 }));
 
+vi.mock("@vercel/functions", async (orig) => ({ ...(await orig<typeof import("@vercel/functions")>()), waitUntil: (p: unknown) => { expect(p).toBeInstanceOf(Promise); h.waited += 1; } }));
 vi.mock("./cityAccess", async (orig) => ({
   ...(await orig<typeof import("./cityAccess")>()),
   loadCityAccess: async () => ({ all: true, defaultCityId: null, cityIds: [], projectIds: [], missingCostCenter: false }),
@@ -140,7 +149,7 @@ const later = (ms: number) => {
 const inserts = () => h.queries.filter((q) => /INSERT INTO central_onenet_events/.test(q.sql)).length;
 
 beforeEach(async () => {
-  Object.assign(h, { flag: true, config: { username: USER, secretHash: hashOneNetPassword(PASS), updatedAt: "2026-12-15 10:00:00" }, rows: [], logs: [], queries: [], noTable: false, failInsert: false, hangInsert: false, hangState: false, failState: false, insertErrors: [], insertGate: null, noDb: false, afterRead: null, getDbCalls: 0, migrating: false });
+  Object.assign(h, { flag: true, config: { username: USER, secretHash: hashOneNetPassword(PASS), updatedAt: "2026-12-15 10:00:00" }, rows: [], logs: [], queries: [], noTable: false, failInsert: false, hangInsert: false, hangState: false, failState: false, stateErrors: [], stateGate: null, waited: 0, insertErrors: [], insertGate: null, noDb: false, afterRead: null, getDbCalls: 0, migrating: false });
   resetOneNetCaches();
   resetCentralCaches();
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -193,8 +202,8 @@ describe("regras puras", () => {
   });
 
   it("avisos que entram: por nome só se esconde o que é mesmo segredo, pelo último pedaço do caminho", () => {
-    for (const k of ["password", "Passwd", "PWD", "pass", "userPass", "passcode", "passphrase", "senha", "palavra-passe", "secret", "client_secret", "segredo", "token", "access_token", "authToken", "Authorization", "apiKey", "X-API-KEY", "accessKey", "private_key", "auth.password", "a[token]", "xsi:password", "passwords.password.0", "password.value", "password2"]) expect(fieldRule(k), k).toBe("hide");
-    for (const k of ["user", "userId", "USERNAME", "usr", "login", "utilizador", "user.number", "xsi:userId", "callKey", "sessionKey", "digitKey", "compass", "bypass", "auth.userId", "token.callId", "keypress", "signal", "pinned", "callId", "from", "(corpo)", ""]) expect(fieldRule(k), k).toBe("show");
+    for (const k of ["password", "Passwd", "PWD", "pass", "userPass", "passcode", "passphrase", "senha", "palavra-passe", "secret", "client_secret", "segredo", "token", "access_token", "authToken", "Authorization", "apiKey", "X-API-KEY", "accessKey", "private_key", "auth.password", "a[token]", "xsi:password", "passwords.password.0", "password.value", "password2", "pw", "userPw", "psw", "jwt", "Cookie", "credentials", "passwordHash", "secretKey", "minhaSenha", "x-auth-key"]) expect(fieldRule(k), k).toBe("hide");
+    for (const k of ["user", "userId", "USERNAME", "usr", "login", "utilizador", "user.number", "xsi:userId", "callKey", "userKey", "lineKey", "hash", "callHash", "sessionKey", "digitKey", "compass", "bypass", "auth.userId", "token.callId", "keypress", "signal", "pinned", "callId", "from", "(corpo)", ""]) expect(fieldRule(k), k).toBe("show");
     for (const k of ["key", "KEY", "call.key", "sig", "pin", "xsi:pin"]) expect(fieldRule(k), k).toBe("mask");
     expect(shownValue("key", "callhalf-123456:0")).toBe("[17 car., …56:0]");
     expect(shownValue("pin", "1234")).toBe("[4 car.]"); // os "últimos 4" de um PIN eram o PIN
@@ -248,16 +257,26 @@ describe("regras puras", () => {
     expect(redactText("<call.key><![CDATA[callhalf-123456:0]]></call.key><key>callhalf-123456:0</key><key><id>7</id></key>")).toBe("<call.key><![CDATA[callhalf-123456:0]]></call.key><key>[17 car., …56:0]</key><key><id>7</id></key>");
   });
 
+  it("pares nome/valor: conta o que o \"name\" diz", () => {
+    expect(redactText('<p><param name="password" value="s3g"/><param value=\'s3g\' name=\'jwt\' /><param name="userId" value="u1"/><field name="password">s3g</field><field name="callKey">k1</field></p>'))
+      .toBe('<p><param name="password" value="[oculto]"/><param value="[oculto]" name=\'jwt\' /><param name="userId" value="u1"/><field name="password">[oculto]</field><field name="callKey">k1</field></p>');
+    expect(parseBody('{"f":[{"name":"password","value":"s3g"},{"value":{"a":"s3g"},"name":"x-auth-key"},{"name":"userId","value":"u1"}]}', "application/json"))
+      .toEqual([["f.0.name", "password"], ["f.0.value", "[oculto]"], ["f.1.value", "[oculto]"], ["f.1.name", "x-auth-key"], ["f.2.name", "userId"], ["f.2.value", "u1"]]);
+  });
+
   it("cabeçalhos: só os fora do habitual; nunca o Authorization, os cookies nem os da plataforma", () => {
     expect(unusualHeaders({ host: "x", authorization: "Basic x", cookie: "a=1", accept: "*/*", "accept-encoding": "gzip", "user-agent": "u", "content-type": "t", "content-length": "1", "x-forwarded-for": "1.1.1.1", "x-real-ip": "1.1.1.1",
-      "x-vercel-oidc-token": "segredo", "x-railway-edge": "e", "cf-connecting-ip": "1.1.1.1", "sec-fetch-mode": "cors", "x-call-id": "7", soapaction: "notify", "x-nome": Buffer.from("João").toString("latin1"), nada: undefined }))
+      "x-vercel-oidc-token": "segredo", "x-railway-edge": "e", "cf-connecting-ip": "1.1.1.1", "sec-fetch-mode": "cors", traceparent: "t", tracestate: "t", baggage: "b", "x-request-id": "r", "x-amzn-trace-id": "t", "x-envoy-external-address": "1.1.1.1", "x-original-forwarded-for": "1.1.1.1", "client-ip": "1.1.1.1", "x-call-id": "7", soapaction: "notify", "x-nome": Buffer.from("João").toString("latin1"), nada: undefined }))
       .toEqual([["x-call-id", "7"], ["soapaction", "notify"], ["x-nome", "João"]]);
   });
 
   it("um corpo hostil não prende o servidor", () => {
     const t0 = Date.now();
     const hide = makeHider([PASS, basic().slice(6)]);
-    for (const s of ["a".repeat(20_000), 'name="x"'.repeat(2500), "<a".repeat(10_000), "a:".repeat(10_000), "<password>".repeat(2000), "<key>".repeat(4000), `<${"a".repeat(19_999)}`, "<![CDATA[".repeat(2200), "<!--".repeat(5000), `<password ${"<".repeat(19_000)}`, "a.a:".repeat(5000)]) redactText(hide(s));
+    for (const s of ["a".repeat(20_000), 'name="x"'.repeat(2500), "<a".repeat(10_000), "a:".repeat(10_000), "<password>".repeat(2000), "<key>".repeat(4000), `<${"a".repeat(19_999)}`, "<![CDATA[".repeat(2200), "<!--".repeat(5000), `<password ${"<".repeat(19_000)}`, "a.a:".repeat(5000), '<a name="password" '.repeat(1100), '<a name="password" value="x">'.repeat(700), `<a ${' name="x'.repeat(2500)}>`]) redactText(hide(s));
+    // nomes enormes: só algarismos, muitos pedaços, muitas maiúsculas, e o mesmo nome comprido repetido em 100 campos
+    for (const n of [`${"1".repeat(60_000)}a`, "0.".repeat(30_000), "aB".repeat(30_000), "_".repeat(60_000)]) { fieldRule(n); looksLikeCredential(n); attemptName(n); buildParams({ query: [[n, "1"]], body: parseBody(JSON.stringify({ [n]: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`k${i}`, 1])) }), "application/json") }, hide); }
+    expect(fieldRule(`${"1".repeat(60_000)}.password`)).toBe("hide");
     for (const s of ["A".repeat(64_000), "%41".repeat(21_000), PASS.slice(0, -1).repeat(2700)]) hide(s);
     expect(Date.now() - t0).toBeLessThan(3000);
   });
@@ -364,6 +383,10 @@ describe("recetor: o que se aceita", () => {
     const head = await call("/ping", { method: "HEAD" });
     expect(head).toMatchObject({ status: 200, body: "" });
     expect(saved()).toMatchObject({ kind: "teste", method: "HEAD", path: "/ping" });
+    for (const method of ["GET", "HEAD", "POST"]) {
+      await call("", { method, headers: { "content-length": "0" } });
+      expect(saved()).toMatchObject({ kind: "teste", method, params: null, note: "teste/sem dados" });
+    }
     expect((await call("?e=1", { method: "HEAD" })).status).toBe(200);
     expect(saved().kind).toBe("evento");
   });
@@ -595,6 +618,7 @@ describe("recetor: interruptor, BD e limites", () => {
     h.migrating = true;
     expect((await call("?a=1")).status).toBe(200);
     expect(h.getDbCalls).toBe(1);
+    expect(h.waited).toBe(1); // na Vercel, a função fica viva até elas acabarem
     expect(stateReads()).toBe(1);
   });
 
@@ -617,7 +641,7 @@ describe("recetor: interruptor, BD e limites", () => {
     later(CENTRAL_ONENET_CACHE_S * 1000 + 1);
     expect((await call("?a=1")).status).toBe(200);
     expect((await call("?a=1", { auth: basic(USER, "errada") })).status).toBe(401);
-    expect(stateReads()).toBe(2);
+    expect(stateReads()).toBe(3); // a boa, e a que falhou com a repetição
     later(CENTRAL_ONENET_STALE_MIN * 60_000);
     expect((await call("?a=1")).status).toBe(503);
     vi.useRealTimers(); h.failState = false; resetOneNetCaches();
@@ -625,6 +649,60 @@ describe("recetor: interruptor, BD e limites", () => {
     await as("super_admin").onenetGenerate({ replace: true });
     h.failState = true;
     expect((await call("?a=1")).status).toBe(503);
+  });
+
+  it("arranque com a BD a falhar um instante: repete a leitura uma vez; se não der, conta à parte os que traziam palavra-passe", async () => {
+    h.stateErrors = ["ER_CON_COUNT_ERROR"];
+    expect((await call("?a=1")).status).toBe(200);
+    expect(stateReads()).toBe(2);
+    resetOneNetCaches(); h.rows = []; h.queries = [];
+    h.stateErrors = ["ECONNRESET", "PROTOCOL_CONNECTION_LOST", "ECONNRESET"];
+    expect((await Promise.all([call("?a=1"), call("?a=2", { auth: basic(USER, "errada") }), call("?a=3", { auth: null })])).map((r) => r.status)).toEqual([503, 503, 503]);
+    expect(stateReads()).toBe(2);
+    h.stateErrors = [];
+    expect(await as("super_admin").onenetStatus()).toMatchObject({ lostHere: 0, unsureHere: 2 });
+    later(2_001);
+    expect((await call("?a=1")).status).toBe(200);
+    expect(saved().note).toBe("antes deste, 2 pedidos com palavra-passe foram respondidos com 503 sem se saber se ela estava certa");
+    expect((await as("super_admin").onenetStatus()).unsureHere).toBe(0);
+  });
+
+  it("uma leitura antiga que acaba depois de se trocar a palavra-passe não a volta a pôr a valer", async () => {
+    let release: () => void = () => undefined;
+    h.stateGate = new Promise((r) => { release = r; });
+    const p = call("?a=1");
+    await until(() => stateReads() === 1);
+    await as("super_admin").onenetGenerate({ replace: true });
+    release();
+    expect((await p).status).toBe(200); // este já ia a meio
+    h.stateGate = null;
+    h.failState = true;
+    expect((await call("?a=1")).status).toBe(503); // sem BD não há "último estado" com a antiga
+  });
+
+  it("prazo do pedido inteiro: estado, corpo e INSERT lentos não passam de 12 s", async () => {
+    let release: () => void = () => undefined;
+    h.stateGate = new Promise((r) => { release = r; });
+    h.hangInsert = true;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const settle = async () => { for (let i = 0; i < 100; i++) await new Promise((r) => setImmediate(r)); };
+    let status = 0;
+    const { port } = server.address() as AddressInfo;
+    const r = httpRequest({ host: "127.0.0.1", port, path: CENTRAL_ONENET_BASE_PATH, method: "POST", headers: { authorization: basic(), "content-length": "50" } }, (res) => { status = res.statusCode!; r.destroy(); });
+    r.on("error", () => undefined);
+    r.write("só um bocado");
+    await until(() => stateReads() === 1);
+    await vi.advanceTimersByTimeAsync(3_900);
+    release();
+    await settle();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await until(() => inserts() === 1);
+    await vi.advanceTimersByTimeAsync(3_000);
+    await settle();
+    expect(status).toBe(0); // 11,9 s
+    await vi.advanceTimersByTimeAsync(101);
+    await until(() => status > 0);
+    expect(status).toBe(503);
   });
 
   it("ligar o interruptor noutra instância vale ao fim do tempo em memória", async () => {

@@ -28,6 +28,7 @@
 import { createHash, randomInt, timingSafeEqual } from "crypto";
 import express, { Router, type Request, type Response } from "express";
 import { sql } from "drizzle-orm";
+import { waitUntil } from "@vercel/functions";
 import { getDb } from "./db";
 import { parseJsonValue } from "./appSettings";
 import { sharedDrizzle } from "./_core/dbPool";
@@ -79,6 +80,9 @@ const isoMs = (v: unknown): string | null => {
   return m ? `${m[1]}T${m[2]}${m[3] ?? ""}Z` : null;
 };
 const failure = (code: string) => Object.assign(new Error(code), { code });
+/** A ligação não abriu ou caiu (e não um erro da consulta, como a tabela não existir). */
+const connectionError = (e: unknown) => NOT_SENT.has(errCode(e)) || /^(PROTOCOL_\w+|E[A-Z]+)$/.test(errCode(e));
+const pause = () => new Promise((r) => setTimeout(r, RETRY_PAUSE_MS));
 /** O resultado de `work`, ou um erro com este código ao fim de `ms`. O que ficar pendurado não dá rejeições por tratar. */
 async function within<T>(work: Promise<T>, ms: number, code: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -149,8 +153,12 @@ async function currentState(now: number): Promise<State> {
   if (!stateCache || now >= stateUntil) {
     const read = within((async () => {
       const db = receiverDb();
-      getDb().catch(() => null);
-      return readState(db);
+      waitUntil(getDb().catch(() => null)); // na Vercel, mantém a função viva até as migrações acabarem; fora dela não faz nada
+      return readState(db).catch(async (e) => {
+        if (!connectionError(e)) throw e;
+        await pause(); // só lê: repetir não tem risco
+        return readState(db);
+      });
     })(), STATE_TIMEOUT_MS, "ESTADO_TIMEOUT");
     stateCache = read;
     stateUntil = now + CACHE_MS;
@@ -178,6 +186,8 @@ const lastAttempt = new Map<string, number>();
 const lastGood = new Map<string, number>();
 /** Avisos com a credencial certa respondidos com erro (429 ou por guardar), à espera de ficarem anotados no próximo pedido que se guardar. */
 let lost = 0;
+/** Pedidos com utilizador e palavra-passe respondidos com 503 por não se conseguir ler o estado: não se sabe se estavam certos. */
+let unsure = 0;
 
 function remember<V>(map: Map<string, V>, key: string, value: V) {
   if (map.size >= MAX_KEYS && !map.has(key)) map.clear();
@@ -204,7 +214,7 @@ const ipOf = (req: Request) => String(req.ip ?? req.socket?.remoteAddress ?? "?"
 export function resetOneNetCaches(opts: { limits?: boolean } = { limits: true }) {
   stateCache = null;
   lastState = null;
-  if (opts.limits) { buckets.clear(); lastAttempt.clear(); lastGood.clear(); attempts = { since: 0, n: 0 }; lost = 0; }
+  if (opts.limits) { buckets.clear(); lastAttempt.clear(); lastGood.clear(); attempts = { since: 0, n: 0 }; lost = 0; unsure = 0; }
 }
 
 // ─── Guardar ────────────────────────────────────────────────────────────────
@@ -212,11 +222,12 @@ export function resetOneNetCaches(opts: { limits?: boolean } = { limits: true })
 interface Row { kind: OneNetKind; method: string; path: string; params: OneNetParams | { names: string[] } | null; client: string | null; status: number; note: string | null }
 
 const lostNote = (n: number) => `antes deste, ${n === 1 ? "1 aviso foi respondido" : `${n} avisos foram respondidos`} com erro neste servidor`;
+const unsureNote = (n: number) => `antes deste, ${n === 1 ? "1 pedido com palavra-passe foi respondido" : `${n} pedidos com palavra-passe foram respondidos`} com 503 sem se saber se ela estava certa`;
 
 async function insertRow(row: Row, ms: number): Promise<void> {
-  const before = lost;
-  lost -= before; // ficam anotados nesta linha; se ela falhar, voltam à conta
-  const note = [row.note?.slice(0, 400), before ? lostNote(before) : null].filter(Boolean).join("; ") || null;
+  const before = { lost, unsure };
+  lost = 0; unsure = 0; // ficam anotados nesta linha; se ela falhar, voltam à conta
+  const note = [before.lost ? lostNote(before.lost) : null, before.unsure ? unsureNote(before.unsure) : null].reduce<string | null>((n, x) => (x ? (n ? `${n}; ${x}` : x) : n), row.note?.slice(0, 280) ?? null);
   const at = utcMs(Date.now());
   let late = false;
   const once = async () => receiverDb().execute(sql`INSERT INTO central_onenet_events (at, kind, method, path, paramsJson, client, status, note)
@@ -225,13 +236,13 @@ async function insertRow(row: Row, ms: number): Promise<void> {
   try {
     await within(once().catch(async (e) => {
       if (!NOT_SENT.has(errCode(e))) throw e;
-      await new Promise((r) => setTimeout(r, RETRY_PAUSE_MS));
+      await pause();
       if (late) throw e; // já se respondeu 503: guardar agora só criava um repetido
       return once();
     }), ms, "INSERT_TIMEOUT");
   } catch (e) {
     late = true;
-    lost += before;
+    lost += before.lost; unsure += before.unsure;
     throw e;
   }
 }
@@ -254,6 +265,7 @@ function clientOf(req: Request, hide: (s: string) => string): string | null {
 const rawBody = express.raw({ type: () => true, limit: BODY_LIMIT });
 /** O corpo em texto, em qualquer método (sem corpo, segue logo). Grande demais, ilegível ou a meio: fica a nota, e o resto do aviso não se perde. */
 async function readBody(req: Request, res: Response, ms: number): Promise<{ text: string; note: string | null }> {
+  if (req.headers["content-length"] === "0") return { text: "", note: null };
   try {
     await within(new Promise<void>((resolve, reject) => rawBody(req, res, (e?: unknown) => (e ? reject(e) : resolve()))), ms, "CORPO_TIMEOUT");
   } catch (e: any) {
@@ -304,10 +316,13 @@ async function handle(req: Request, res: Response): Promise<unknown> {
   const now = Date.now();
   const ip = ipOf(req);
 
-  let state: State;
-  try { state = await currentState(now); } catch { return text(res, 503, "Indisponível."); }
-
   const given = parseBasicAuth(req.headers.authorization);
+  let state: State;
+  try { state = await currentState(now); } catch {
+    if (given) unsure += 1;
+    return text(res, 503, "Indisponível.");
+  }
+
   const ok = credentialOk(given, state.config);
 
   if (!["GET", "HEAD", "POST"].includes(req.method)) {
@@ -403,6 +418,8 @@ export async function oneNetView() {
     basePath: CENTRAL_ONENET_BASE_PATH, cacheSeconds: CENTRAL_ONENET_CACHE_S, staleMinutes: CENTRAL_ONENET_STALE_MIN,
     /** Avisos respondidos com erro por ESTE servidor e ainda por anotar numa linha. */
     lostHere: lost,
+    /** Idem, mas sem se saber se a palavra-passe estava certa (não se conseguiu ler o estado). */
+    unsureHere: unsure,
     events24h: Number(last?.n24 ?? 0), lastEventAt: isoMs(last?.lastEventAt), lastTestAt: isoMs(last?.lastTestAt),
     rows: rows.map((r): OneNetEventView => {
       let p: any = null;
