@@ -162,7 +162,7 @@ Raiz: `C:\Users\jorge\Dashbord_Multipark\Dashbord_Multipark`. Caminhos relativos
 | search | server/globalSearchRouter.ts | Ctrl+K |
 | knowledge | server/knowledge/router.ts | Base de conhecimento |
 | settings | server/settingsRouter.ts | Definições (crons, interruptores, definições, segurança, uso da IA) |
-| central | server/centralRouter.ts | Central Vodafone (só super admin) |
+| central | server/centralRouter.ts | Central Vodafone: histórico das chamadas (myCalls) e recetor One Net (só super admin) |
 | evaluation | server/evaluationRouter.ts | Avaliação (motor único) |
 | aiOps | server/aiOps/router.ts | briefing, anomalias, leads |
 | commsRouting | server/commsRoutingRouter.ts | o que a IA moveu entre caixas |
@@ -183,7 +183,7 @@ Raiz: `C:\Users\jorge\Dashbord_Multipark\Dashbord_Multipark`. Caminhos relativos
 | driverApplications, identityLinks, extraLeads, crm, clients | inline | |
 | whatsapp | inline | + `whatsapp.calls` (server/whatsappCallsRouter.ts) |
 
-Há ainda routers locais de autenticação dos streams em `server/centralRing.ts` e `server/whatsappCallStream.ts`.
+Há ainda um router local de autenticação do stream em `server/whatsappCallStream.ts`.
 
 **Base em `server/_core/trpc.ts` (158 linhas):**
 - `publicProcedure` = `t.procedure.use(storageLinks)`.
@@ -326,7 +326,7 @@ Semanais e mensais:
 - **Operações:** GPS_SPEED_ALERTS OFF; TASKS_AUTOMATION; TASKS_AUTO_OVERDUE; CASE_REMINDERS; COMPLAINT_AUTO_ACK; HANDOVER_EMAIL; HANDOVER_REMINDERS; TRAINING_REMINDERS; KB_FAQ_WEEKLY OFF; OPS_BRIEFING; WEEKLY_REPORTS; OPS_ANOMALIES; OPS_PRESENCE_ALERTS OFF; OPS_PRESENCE_WHATSAPP OFF; SERVICE_TASKS_TOMORROW_ALERT OFF; SERVICE_TIMES OFF SA.
 - **CRM e parceiros:** CRM_AUTO_MERGE SA (ligado); AGENT_EMAIL_AUTOLINK; PARTNER_MP_SYNC OFF; PARTNER_CLOSE_ALERTS OFF.
 - **Caixa:** CASH_STRIPE_CHECK, CASH_VIVA_CHECK e CASH_INVOICEXPRESS_CHECK, todos OFF SA.
-- **Central:** CENTRAL_SUGAR OFF SA; CENTRAL_RING OFF SA.
+- **Central:** CENTRAL_ONENET OFF SA (CENTRAL_SUGAR e CENTRAL_RING saíram em dez 2026).
 - **Marketing:** GOOGLE_ADS_CLICK_SYNC.
 - **IA** (`group:"ia"`; AI_ENABLED desliga tudo de uma vez):
   - Ligados: AI_ENABLED, AI_EXPENSE_OCR, AI_REVIEW_DRAFTS, AI_RADIO, AI_HANDOVER_SUMMARY, AI_WHATSAPP_ASSIST, AI_QUIZ, AI_QUIZ_LIVE, AI_KB_FAQ, AI_TRAINING_TUTOR, AI_COMPLAINT_TRIAGE, AI_REVIEW_AUTO_DRAFTS, AI_WHATSAPP_TRIAGE, AI_LOST_FOUND_MATCH, AI_ASSISTANT, AI_ASSISTANT_MEMORY, AI_OPS_BRIEFING, AI_WEEKLY_REPORTS, AI_ANOMALY_EXPLAIN, AI_AVAILABILITY_CLASSIFY, AI_LEAD_SCORING, AI_EVALUATION_EXPLAIN, AI_HANDOVER_REPEATS, AI_MAIL_ROUTING, AI_MAIL_COMPLAINTS, AI_MAIL_DRAFT, AI_GBP_POSTS, AI_PAGESPEED_EXPLAIN, AI_WEB_INSIGHT, AI_KNOWLEDGE, AI_TASKS_FROM_TEXT.
@@ -491,7 +491,7 @@ O estado de todas aparece em `server/integrationsStatus.ts` (ids: database, gmai
   - Google Ads (`server/integrations/googleAds/`; GOOGLE_ADS_CLICK_SYNC) e Meta Ads (`server/integrations/meta/`).
   - Web & SEO (`server/webAnalytics/`; AI_WEB_INSIGHT, AI_PAGESPEED_EXPLAIN).
   - Google Tarefas/Calendário/Contactos (`server/google/*`).
-  - Central Vodafone (`centralRouter.ts`, centralRing, centralXsi, centralSugar, centralOneNet; CENTRAL_RING, CENTRAL_SUGAR, CENTRAL_ONENET).
+  - Central Vodafone (`centralRouter.ts`, centralOneNet; CENTRAL_ONENET; histórico em `shared/centralCalls.ts`; o endereço antigo `/api/central/sugar` responde 410 em `server/centralRetired.ts`).
   - Webhook Multipark (`server/multiparkWebhook.ts`, `bookingDeliveryQueue.ts`).
 
 ---

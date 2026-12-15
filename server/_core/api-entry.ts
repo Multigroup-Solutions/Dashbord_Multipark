@@ -10,13 +10,11 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { createExternalApiRouter } from "../externalApi";
 import { createMcpApiRouter } from "../mcpApi";
-import { createCentralSugarRouter } from "../centralSugar";
-import { CENTRAL_SUGAR_BASE_PATH } from "../../shared/centralSugar";
+import { registerCentralRetired } from "../centralRetired";
 import { createCentralOneNetRouter } from "../centralOneNet";
 import { CENTRAL_ONENET_BASE_PATH } from "../../shared/centralOneNet";
 import { createWhatsappWebhookRouter } from "../whatsappWebhook";
 import { registerWhatsappCallStreamRoute } from "../whatsappCallStream";
-import { registerCentralRingStreamRoute } from "../centralRing";
 import { createMultiparkWebhookRouter, retryMultiparkDeliveries } from "../multiparkWebhook";
 import { getDeadline, waitUntil } from "@vercel/functions";
 import { deliveryErrorCode } from "../bookingDeliveryQueue";
@@ -44,6 +42,8 @@ app.use("/api/multipark/webhook", createMultiparkWebhookRouter({
 // Central Vodafone: avisos das chamadas do portal One Net ("Integração CRM").
 // Também antes do express.json: só se lê o corpo (até 64 KB) como veio.
 app.use(CENTRAL_ONENET_BASE_PATH, createCentralOneNetRouter());
+// O endereço antigo da central: só "acabou" (410), sem BD.
+registerCentralRetired(app);
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 registerInitialBookingPriceRoutes(app);
@@ -69,11 +69,8 @@ try {
   registerMailRoutes(app, { defer: (p) => waitUntil(p) });
   app.use("/api/external", createExternalApiRouter());
   app.use("/api/v1", createMcpApiRouter());
-  // 39a: a central Vodafone (One Net Attendant Console) fala com a dashboard como se fosse um Sugar CRM.
-  app.use(CENTRAL_SUGAR_BASE_PATH, createCentralSugarRouter());
   // Toque das chamadas do WhatsApp por SSE (GET, sessão por cookie).
   registerWhatsappCallStreamRoute(app);
-  registerCentralRingStreamRoute(app);
 
   // Upload multipart (paridade com o index.ts do Railway — os PDAs usam isto
   // p/ a foto de entrada/saída do check-in; sem isto o Vercel dava 404).

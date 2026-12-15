@@ -98,7 +98,7 @@ export default function IntegrationsHubPage() {
       {/* Ligação ao Google Business Profile (antes no topo das Críticas — Jorge, 3 out 2026).
           O próprio cartão só aparece a admin/super admin com todas as cidades. */}
       <div id="google-business" className="scroll-mt-20"><GoogleBusinessConnection /></div>
-      {/* 39a: central Vodafone (consola One Net como "Sugar CRM") — só o super admin */}
+      {/* Central Vodafone (avisos do portal One Net) — só o super admin */}
       {(user as any).role === "super_admin" && <div id="central-vodafone" className="scroll-mt-20"><CentralVodafoneCard /></div>}
 
       {system.length > 0 && (

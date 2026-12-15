@@ -26,6 +26,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { CENTRAL_CALLS_UNTIL_LABEL } from "@shared/centralCalls";
 import { lisbonDayOf } from "@shared/lisbonDay";
 import {
   GROUP_VIEW, PERF_GROUPS, PERF_METRICS, PERF_PERIODS, periodTitle, rankPeople, shiftAnchor, MIN_HOURS_FOR_RATE,
@@ -524,6 +525,7 @@ function PointsTable({ group, rw }: { group: PerfGroup; rw: RankWeightsView }) {
               </div>
             )}
             {missedOff && <p className="text-xs text-muted-foreground">Chamadas perdidas: aparecem mas não contam (a chamada toca em várias consolas).</p>}
+            {GROUP_VIEW[group].columns.includes("callsAnswered") && <p className="text-xs text-muted-foreground">As chamadas da central Vodafone só contam até {CENTRAL_CALLS_UNTIL_LABEL}; daí em diante contam só as do WhatsApp.</p>}
           </div>
           {(shownEval || showTeam) && (
             // ronda 2: sem a tabela da equipa (condutores), a da avaliação reparte-se pelas 2 colunas — nada fica vazio à direita

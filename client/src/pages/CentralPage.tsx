@@ -2,34 +2,30 @@
  * Lote 45 — Central Vodafone: as chamadas que a consola de cada pessoa
  * registou (Jorge, 7 out 2026: "cada um vê as SUAS chamadas, nós vemos
  * todas"). Módulo "central": alcance próprio → só as minhas; admin e super
- * admin → todas, com filtro por pessoa. Só lê.
+ * admin → todas, com filtro por pessoa. Só lê. A consola deixou de as registar em
+ * dezembro de 2026: fica o histórico.
  */
 import { useState } from "react";
 import { Link } from "wouter";
 import { PhoneIncoming, PhoneOutgoing, PhoneCall, Loader2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { QueryErrorNote } from "@/components/QueryErrorNote";
 import { fmtPTDateTime } from "@/lib/lisbonTime";
 import { fmtPhone } from "@/components/crm/crmUi";
 import { telHref } from "@shared/phone";
-import { formatCallDuration } from "@shared/centralSugar";
+import { CENTRAL_CALLS_UNTIL_LABEL, CENTRAL_CALL_MONTHS, formatCallDuration } from "@shared/centralCalls";
 
-const PERIODS = [
-  { days: 1, label: "Hoje e ontem" },
-  { days: 7, label: "7 dias" },
-  { days: 30, label: "30 dias" },
-  { days: 90, label: "90 dias" },
-] as const;
+/** Meses fixos: já não entram chamadas novas, e um período a contar de hoje acabava vazio. */
+const PERIODS = [{ value: null, label: "Tudo" }, ...CENTRAL_CALL_MONTHS];
 
 export default function CentralPage() {
-  const [days, setDays] = useState<number>(7);
+  const [month, setMonth] = useState<string | null>(null);
   const [direction, setDirection] = useState<"all" | "in" | "out">("all");
   const [person, setPerson] = useState<string>("all");
   const q = trpc.central.myCalls.useQuery({
-    days,
+    month,
     direction: direction === "all" ? null : direction,
     userId: person === "all" ? null : Number(person),
   }, { placeholderData: (p) => p });
@@ -41,7 +37,7 @@ export default function CentralPage() {
         <h1 className="text-lg font-semibold flex items-center gap-2 mr-auto"><PhoneCall className="h-5 w-5" />{d?.seesAll ? "Chamadas da central" : "As minhas chamadas"}</h1>
         <div className="flex gap-1">
           {PERIODS.map((p) => (
-            <Button key={p.days} size="sm" variant={days === p.days ? "selected" : "outline"} className="h-8" onClick={() => setDays(p.days)}>{p.label}</Button>
+            <Button key={p.label} size="sm" variant={month === p.value ? "selected" : "outline"} className="h-8" onClick={() => setMonth(p.value)}>{p.label}</Button>
           ))}
         </div>
         <Select value={direction} onValueChange={(v) => setDirection(v as "all" | "in" | "out")}>
@@ -66,11 +62,9 @@ export default function CentralPage() {
       {q.isError && <QueryErrorNote error={q.error} what="as chamadas" onRetry={() => q.refetch()} retrying={q.isFetching} />}
       {q.isLoading && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
 
-      {d && !d.seesAll && !d.hasAccount && (
-        <Card><CardContent className="p-4 text-sm text-muted-foreground">
-          Ainda não tens um acesso da consola da Vodafone. Quando o administrador te criar um (Integrações → Central Vodafone) e o puseres na tua consola, as tuas chamadas aparecem aqui.
-        </CardContent></Card>
-      )}
+      <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+        Só histórico: a consola da Vodafone registou chamadas até {CENTRAL_CALLS_UNTIL_LABEL}. As chamadas novas ainda não aparecem aqui.
+      </p>
 
       {d && (
         <>
@@ -126,8 +120,8 @@ export default function CentralPage() {
               </table>
             </div>
           )}
-          {d.truncated && <p className="text-xs text-muted-foreground">Mostram-se as 500 mais recentes. Escolhe um período mais curto para ver o resto.</p>}
-          <p className="text-xs text-muted-foreground">A consola regista a chamada quando termina; as não atendidas não chegam aqui (ficam na lista da consola).</p>
+          {d.truncated && <p className="text-xs text-muted-foreground">A lista mostra as 500 mais recentes; os totais contam todas. Para ver mais, escolhe um mês, uma direção{d.seesAll ? " ou uma pessoa" : ""}.</p>}
+          <p className="text-xs text-muted-foreground">A consola registava a chamada quando terminava; as não atendidas não chegavam aqui.</p>
         </>
       )}
     </div>

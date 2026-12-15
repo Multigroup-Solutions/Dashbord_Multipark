@@ -41,7 +41,7 @@ Os emails das caixas partilhadas da empresa e o teu próprio email @multipark, d
 ## O resto da Comunicação (menu, por esta ordem)
 - **Caixas de email → O meu email → Drive → WhatsApp → Central → Calendário → Tarefas.**
 - **Drive** abre o **Drive da empresa** (o Shared Drive configurado em Definições → Comunicação → Google Drive; se ainda não estiver ligado, a lista dos Drives partilhados) num separador ao lado, **na tua conta Google** — a que ligaste no Perfil → Google ou, sem ela, o email com que entras no dashboard. Assim, num telemóvel ou browser com várias contas Google, já não abre a pessoal. Se a conta não estiver aberta nesse browser, o Google pede para entrar com ela. Os ficheiros ligados a uma ficha continuam no separador Drive dessa ficha.
-- **Central**: as chamadas da consola da Vodafone. Cada um vê as suas; admin e super admin veem as de todos (ver a ajuda "Central").
+- **Central**: o histórico das chamadas da consola da Vodafone, até dezembro de 2026. Cada um vê as suas; admin e super admin veem as de todos (ver a ajuda "Central").
 - **Tarefas**: as mesmas Tarefas das Operações, também aqui.
 
 **Caixas por tema**

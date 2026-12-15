@@ -103,6 +103,9 @@ import { CITY_LABELS, cityKeyFromPlace } from "../shared/city";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 let _schemaEnsure: Promise<void> | null = null;
+/** Migrações paradas por a BD não aceitar ligações: só se volta a tentar a partir desta hora. */
+let _schemaRetryAt = 0;
+const SCHEMA_RETRY_MS = 15_000;
 
 // MySQL timestamp(mode:string) helper — converte Date para "YYYY-MM-DD HH:MM:SS"
 export function toMysqlDateTime(d: Date | string | null | undefined): string {
@@ -120,7 +123,13 @@ export async function getDb() {
       _db = null;
     }
   }
-  if (_db && !_schemaEnsure) _schemaEnsure = ensureRecentSchema(_db);
+  if (_db && !_schemaEnsure && Date.now() >= _schemaRetryAt) {
+    _schemaEnsure = ensureRecentSchema(_db).then((done) => {
+      if (done) return;
+      _schemaRetryAt = Date.now() + SCHEMA_RETRY_MS;
+      _schemaEnsure = null;
+    });
+  }
   if (_schemaEnsure) await _schemaEnsure;
   return _db;
 }

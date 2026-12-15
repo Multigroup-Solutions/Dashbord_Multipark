@@ -220,8 +220,6 @@ export interface SondaStatic {
   /** Definições → "Aeroportos (terminal no ponto)": raio do aeroporto e as zonas (rótulo + raio). */
   airportRadiusM: number | null;
   zones: ProbeZoneInfo[];
-  /** Interruptor "Central Vodafone: receber as chamadas da consola". */
-  centralSugarOn: boolean | null;
   /** Parques que a operação não faz (quantos). */
   excludedParks: number;
   /** Parques operados desta cidade que entraram (quantos). */
@@ -772,7 +770,6 @@ export function buildSondaReport(r: SondaResult, perCity?: Partial<Record<ProbeC
       rows: [
         { label: "Aeroporto: raio", value: s?.airportRadiusM == null ? "—" : `${fmtN(s.airportRadiusM)} m` },
         { label: "Zonas do terminal", value: s?.zones.length ? s.zones.map((z) => `${z.label} (${fmtN(z.radiusM)} m)`).join(" · ") : "nenhuma (só o círculo do aeroporto)" },
-        { label: "Central Vodafone (consola) ligada", value: s?.centralSugarOn == null ? "—" : s.centralSugarOn ? "sim" : "não" },
         { label: "Parques operados / fora pela lista", value: s ? `${fmtN(s.parks)} / ${fmtN(s.excludedParks)}` : "—" },
       ],
     });

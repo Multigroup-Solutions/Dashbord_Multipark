@@ -111,7 +111,7 @@ export const RULE_MODULES: readonly RuleModuleDef[] = [
     rules: [
       { text: `Entregas: Fila = do mais cedo entre a chamada do cliente e o pendente (com «contar desde a chamada» ${m("serviceTimes.useCalls")} por omissão; desligado, só o pendente) até o condutor pegar no carro; Trânsito = até chegar ao terminal (GPS); Cliente = até à assinatura; Nosso = Fila + Trânsito. A hora marcada na ficha não entra em nenhum tempo.`, source: "shared/serviceTimes.ts:deliveryTimes" },
       { text: `A meta do Nosso é ${m("serviceTimes.targetMinutes")} min por omissão (conta para a % na meta).` },
-      { text: `A chamada conta se for até ${m("serviceTimes.callWindowBeforeMin")} min antes (ou ${m("serviceTimes.callWindowAfterMin")} min depois) do pendente; as chamadas só existem desde ${m("serviceTimes.callsSince")}.` },
+      { text: `A chamada conta se for até ${m("serviceTimes.callWindowBeforeMin")} min antes (ou ${m("serviceTimes.callWindowAfterMin")} min depois) do pendente; as chamadas só existem desde ${m("serviceTimes.callsSince")}; as da central Vodafone, só até dezembro de 2026 (as do WhatsApp continuam).` },
       { text: `O mesmo telefone em ${m("serviceTimes.sharedPhoneMinBookings")} ou mais reservas com pedido no mesmo dia é uma agência ou um hotel: a chamada não conta.` },
       { text: `Dois inícios do mesmo agente a menos de ${m("serviceTimes.dispatchMinMinutes")} min = quem despacha, não quem conduz.` },
       { text: `Fora dos limites (não contam): Fila acima de ${m("serviceTimes.maxQueueMin")} min, Trânsito acima de ${m("serviceTimes.maxTransitMin")} min, Cliente acima de ${m("serviceTimes.maxCustomerMin")} min. «Sem medição» nunca é 0.` },

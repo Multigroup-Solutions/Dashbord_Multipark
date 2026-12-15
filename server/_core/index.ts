@@ -13,13 +13,11 @@ import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { createExternalApiRouter } from "../externalApi";
 import { createMcpApiRouter } from "../mcpApi";
-import { createCentralSugarRouter } from "../centralSugar";
-import { CENTRAL_SUGAR_BASE_PATH } from "../../shared/centralSugar";
+import { registerCentralRetired } from "../centralRetired";
 import { createCentralOneNetRouter } from "../centralOneNet";
 import { CENTRAL_ONENET_BASE_PATH } from "../../shared/centralOneNet";
 import { createWhatsappWebhookRouter } from "../whatsappWebhook";
 import { registerWhatsappCallStreamRoute } from "../whatsappCallStream";
-import { registerCentralRingStreamRoute } from "../centralRing";
 import { createMultiparkWebhookRouter } from "../multiparkWebhook";
 import { seedProjectHierarchy } from "../db";
 import multer from "multer";
@@ -62,6 +60,8 @@ async function startServer() {
   // Central Vodafone: avisos das chamadas do portal One Net ("Integração CRM").
   // Também antes do express.json: só se lê o corpo (até 64 KB) como veio.
   app.use(CENTRAL_ONENET_BASE_PATH, createCentralOneNetRouter());
+  // O endereço antigo da central: só "acabou" (410), sem BD.
+  registerCentralRetired(app);
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
@@ -81,11 +81,8 @@ async function startServer() {
   app.use("/api/external", createExternalApiRouter());
   // MCP Control API (X-API-Key) — paridade com o api-entry.ts (Vercel)
   app.use("/api/v1", createMcpApiRouter());
-  // 39a: central Vodafone como "Sugar CRM" (paridade com o api-entry.ts).
-  app.use(CENTRAL_SUGAR_BASE_PATH, createCentralSugarRouter());
   // Toque das chamadas do WhatsApp por SSE (paridade com o api-entry.ts).
   registerWhatsappCallStreamRoute(app);
-  registerCentralRingStreamRoute(app);
 
   // File upload endpoint (multer)
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 16 * 1024 * 1024 } });

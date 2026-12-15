@@ -52,7 +52,7 @@ Menu **Operações → Actividade Diária**: quem fez o quê nas reservas, o **R
 ### Entregas (tarde) e recolhas (manhã): os tempos
 
 5. **Entregas (tarde)**: um cartão por tempo, com a **mediana** em grande, o p75 e a média por baixo e **medido em X %** (de quantas entregas há esse tempo).
-   - **Fila**: da chamada do cliente (central ou WhatsApp, pelo telefone da reserva) ou do pendente, o que vier primeiro, até o condutor pegar no carro ("em entrega"). Mostra como está o trabalho e serve para acertar os extras.
+   - **Fila**: da chamada do cliente (WhatsApp ou, até dezembro de 2026, a central; pelo telefone da reserva) ou do pendente, o que vier primeiro, até o condutor pegar no carro ("em entrega"). Mostra como está o trabalho e serve para acertar os extras.
    - **Trânsito**: de pegar no carro até chegar ao terminal (o carro parou na zona do terminal, ou o condutor saiu a pé, pelo GPS do Zello).
    - **Nosso**: Fila + Trânsito. **Na meta**: a % de entregas com o nosso tempo dentro da meta (**Definições → Parâmetros → "Tempos: meta da entrega"**, {{regra:serviceTimes.targetMinutes}} min por omissão).
    - **Cliente**: do terminal até o cliente assinar. É a espera pelo cliente, não é tempo nosso.

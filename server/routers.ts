@@ -1258,7 +1258,7 @@ export const appRouter = router({
   search: searchRouter,
   knowledge: knowledgeRouter,
   settings: settingsRouter,
-  // 39a: central Vodafone (consola One Net como "Sugar CRM") — só super admin.
+  // Central Vodafone: histórico das chamadas e recetor dos avisos do portal One Net.
   central: centralRouter,
 
   // ── AVALIAÇÃO (motor único: individual + "A minha avaliação") ────────────────

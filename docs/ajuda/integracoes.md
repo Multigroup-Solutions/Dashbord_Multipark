@@ -31,32 +31,16 @@ Página **Integrações** (menu Sistema): um cartão por ligação externa — G
 
 **Avisos aos administradores**: quando uma ligação passa a precisar de religar ou dá erro, ou um cron para, os administradores recebem um aviso (uma vez por mudança). O detalhe vai sem segredos.
 
-## Central Vodafone (consola One Net) (só o super admin)
-- A consola da Vodafone (One Net Attendant Console) só regista chamadas num CRM conhecido. A dashboard faz de **Sugar CRM**: cada chamada que a consola regista fica na dashboard em nome de quem atendeu ou fez, e conta no **Desempenho** (Pessoas → Condutores e agentes).
-- **Ligar**:
-  1. Liga o interruptor **Central Vodafone: receber as chamadas da consola** (Definições → Automações; vem desligado). Desligado, a dashboard responde "desligada" e só regista que a consola tentou.
-  2. Aqui, no cartão **Central Vodafone**, cria um **acesso por pessoa**: escolhe a conta da dashboard e o utilizador (ex.: ana.silva). A palavra-passe aparece **só uma vez**; escreve-a logo na consola dessa pessoa.
-  3. Na consola: **Ligar a um servidor CRM → Sugar CRM**. Descrição "Dashboard", **Ativar CRM** e **Registar chamadas do histórico** ligados. No **Server URL**, cola o endereço do cartão. Quando pedir, usa o utilizador e a palavra-passe da pessoa desse computador.
-- **Revogar** um acesso: a consola dessa pessoa deixa logo de registar. As chamadas que já registou ficam. O acesso revogado mostra quando e por quem.
-- **Reativar** (num acesso revogado, por exemplo por engano): a consola volta a entrar com a **mesma palavra-passe** que já tem, sem mexer nela. Só se a conta da pessoa estiver ativa. Fica no histórico quem revogou e quem reativou.
-- O cartão mostra as **últimas chamadas** e **o que a consola pediu e o que o Xsi respondeu** (sem palavras-passe). Serve para ver se a consola está a chegar e o que manda.
-- **Quem está a ligar**: quando entra uma chamada, a consola pergunta o número à dashboard. A dashboard procura primeiro nas fichas do **RH** (a equipa a ligar), depois nas fichas do **CRM** (a com mais reservas, com "Cliente" ou "Cliente Pro" e o número de reservas) e por fim nos contactos do CRM. Se não encontrar, responde "Sem ficha (+351…)" para a consola ter onde registar a chamada.
-- A chamada fica ligada a esse contacto. Abrir o contacto na consola leva à ficha do cliente na dashboard.
-- A consola regista a chamada só com o contacto, sem o número. A dashboard usa o número da pesquisa que a consola acabou de fazer (até 6 horas antes). Em **Últimas chamadas registadas** vês quem atendeu ou ligou, com quem foi (Equipa, Cliente ou Contacto, com ligação para a ficha), o número e a duração. A consola só manda minutos, por isso uma chamada curta aparece como "menos de 1 min".
-- **Chamadas internas**: a consola só regista uma chamada quando a pesquisa encontra um contacto. Quem liga de uma extensão (por exemplo, o 410) aparece como "Extensão 410" e a chamada fica registada como **Interna**.
-- **Procurar pelo nome na consola**: na pesquisa de contactos da consola, escreve 3 ou mais letras do nome. Aparecem as fichas do **RH** (com o telefone de trabalho) e os clientes do **CRM** (com o telefone principal). A partir daí ligas pela consola. Quem não tem telefone não aparece.
+## Central Vodafone (só o super admin)
+- **A ligação antiga da consola foi retirada em dezembro de 2026.** A consola One Net falava com a dashboard como se ela fosse um Sugar CRM. Em certas alturas fazia centenas de pesquisas em poucos segundos, e isso esgotava a base de dados e parava a aplicação toda. Saíram também os acessos por pessoa, o **tocar no dashboard** e o teste do **Xsi**.
+- **Se uma consola ainda tiver o CRM ligado**: abre as definições de CRM na consola e desliga **Ativar CRM**. Enquanto não o fizeres, ela recebe "esta ligação foi retirada" e não identifica quem liga. As chamadas na consola funcionam na mesma.
+- **As chamadas já registadas ficam**: continuam em Comunicação → Central e no **Desempenho** dos dias em que foram feitas. As novas, por agora, não entram em nenhum dos dois.
 - **Botões "Ligar" da dashboard**: abrem um link `tel:`, que o Windows entrega ao programa escolhido para "TEL" (por exemplo, a Ligação ao Telemóvel). Para ligar pela consola, escolhe a Attendant Console em Definições → Aplicações → Aplicações predefinidas → "TEL". A consola **não pode estar a correr como administrador** (Propriedades do atalho → Compatibilidade): se estiver, cada clique abre uma consola nova, pede o login e não liga.
   - O número vai como a central o marca: os de Portugal **sem o +351** (só os 9 dígitos) e os de fora com **00** (ex.: 0034…). Com o "+351" a consola não fazia a chamada.
-- **Tocar no dashboard** (interruptor **Central Vodafone: tocar no dashboard**, em Definições → Automações; vem desligado): quando entra uma chamada na consola de uma pessoa, o dashboard dela mostra, em qualquer página, **quem está a ligar** (nome, Cliente ou Equipa, reservas) com **Abrir ficha**, e toca até 12 s.
-  - Só para quem tem um acesso da consola ativo, e só com o "receber as chamadas da consola" ligado (o toque vem da pesquisa que a consola faz à dashboard).
-  - **Já atendi** (ou clicar em qualquer sítio do aviso) cala esta chamada; **Sem som neste browser** deixa só o aviso. **Avisar fora do separador** pede ao Windows para mostrar a chamada também com o dashboard escondido.
-  - As chamadas que fazes pelos botões **Ligar** da dashboard não tocam: o aviso diz "a ligar".
-  - Atender e desligar continua a ser **na consola**. Atender a partir da dashboard só com o Xsi, quando a Vodafone der o endereço certo.
-- **Desempenho**: as chamadas registadas pela consola contam para quem atendeu ou ligou: atendidas, feitas, perdidas (recebidas não atendidas), devolvidas (a 1.ª chamada feita para um número com uma perdida nas 24 h anteriores) e os minutos ao telefone. As internas (com colegas do RH ou de extensões) ficam registadas, mas não contam, exceto as do supervisor a ligar aos extras.
 
 ### Eventos de todas as chamadas (Integração CRM do portal One Net)
 
-O portal One Net da Vodafone consegue avisar a dashboard das chamadas de **todos os números** da empresa, e não só das que passam na consola. A Vodafone não disse que dados manda. Por isso, por agora, a dashboard **só guarda e mostra** o que chega. Só o super admin vê e configura, no mesmo cartão (Integrações → Central Vodafone → **Eventos de todas as chamadas**).
+O portal One Net da Vodafone consegue avisar a dashboard das chamadas de **todos os números** da empresa. A Vodafone não disse que dados manda. Por isso, por agora, a dashboard **só guarda e mostra** o que chega. Só o super admin vê e configura, no mesmo cartão (Integrações → Central Vodafone → **Eventos de todas as chamadas**).
 
 Para **ligar**, por esta ordem:
 1. Liga o interruptor **Central Vodafone: receber os eventos do portal One Net** (Definições → Automações; vem desligado).
@@ -80,17 +64,3 @@ No cartão vês:
 **Os telefones ficam guardados**: cada aviso guarda os números que a Vodafone mandar. Por agora não há prazo definido para os apagar.
 
 **O que ainda não faz**: não interpreta os avisos, não os põe na lista de chamadas nem na página Central, não contam no Desempenho e não fazem tocar o dashboard. Isso só se faz depois de se ver o que a Vodafone manda.
-
-### Xsi da One Net (todas as linhas, telemóveis incluídos)
-
-O Xsi é a ligação direta à plataforma da Vodafone. Ao contrário da consola, vê as chamadas de toda a gente, nos fixos e nos telemóveis One Net, incluindo as não atendidas. Só o super admin o configura, no mesmo cartão (Integrações → Central Vodafone → **Xsi da One Net**):
-
-1. **Servidor Xsi**: o endereço que a Vodafone deu (https). Pode ser só o anfitrião ou o endereço completo.
-2. **Utilizador** e **palavra-passe** do Xsi. A palavra-passe fica guardada **cifrada** e nunca volta a aparecer. Para a mudar, escreve a nova e guarda.
-3. **Utilizador a ler** (opcional): só se a Vodafone te deu um administrador. Põe aqui o utilizador One Net de uma pessoa para o teste.
-4. **Testar ligação**: lê o perfil, o diretório da empresa e os registos de chamadas. Não muda nada na Vodafone. Mostra:
-   - cada passo, com a explicação se falhar ("utilizador ou palavra-passe errados", "o IP da dashboard não está autorizado", "barrado pela proteção anti-robôs da Vodafone"…). Este último quer dizer que o servidor da Vodafone mostrou uma página de verificação em vez de responder; a Vodafone tem de autorizar o servidor da dashboard;
-   - o diretório da One Net, cruzado com as fichas do RH pelo telefone. Quem aparece "sem ficha no RH com este número" precisa do número certo na ficha.
-   - O que o Xsi respondeu fica em "Ver o que a consola pediu e o que o Xsi respondeu".
-
-Por agora o Xsi só se testa. O registo automático das chamadas e o botão "Ligar pela central" vêm a seguir, com um interruptor desligado.

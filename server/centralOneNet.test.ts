@@ -107,8 +107,7 @@ import {
   makeHider, oneNetPortalUrl, oneNetState, parseBasicAuth, parseBody, parsePairs, redactText, shownValue, unusualHeaders,
 } from "../shared/centralOneNet";
 import { ONENET_ATTEMPTS_MAX, ONENET_ATTEMPTS_PER_IP, ONENET_ATTEMPTS_RESERVED, ONENET_FAIL_MAX, ONENET_RATE_MAX, createCentralOneNetRouter, generateOneNetPassword, hashOneNetPassword, resetOneNetCaches } from "./centralOneNet";
-import { CENTRAL_SUGAR_BASE_PATH } from "../shared/centralSugar";
-import { createCentralSugarRouter, resetCentralCaches } from "./centralSugar";
+import { registerCentralRetired } from "./centralRetired";
 import { centralRouter } from "./centralRouter";
 import { setCachedFeatureOverride } from "./_core/featureFlags";
 import { createHash } from "node:crypto";
@@ -151,14 +150,13 @@ const inserts = () => h.queries.filter((q) => /INSERT INTO central_onenet_events
 beforeEach(async () => {
   Object.assign(h, { flag: true, config: { username: USER, secretHash: hashOneNetPassword(PASS), updatedAt: "2026-12-15 10:00:00" }, rows: [], logs: [], queries: [], noTable: false, failInsert: false, hangInsert: false, hangState: false, failState: false, stateErrors: [], stateGate: null, waited: 0, insertErrors: [], insertGate: null, noDb: false, afterRead: null, getDbCalls: 0, migrating: false });
   resetOneNetCaches();
-  resetCentralCaches();
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   const app = express();
   app.set("trust proxy", 1);
   // a mesma ordem do api-entry.ts
   app.use(CENTRAL_ONENET_BASE_PATH, createCentralOneNetRouter());
   app.use(express.json());
-  app.use(CENTRAL_SUGAR_BASE_PATH, createCentralSugarRouter());
+  registerCentralRetired(app);
   server = createServer(app);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 });
@@ -822,23 +820,21 @@ describe("ligações no resto da dashboard", () => {
     expect(s).not.toMatch(/DELETE FROM/);
   });
 
-  it("a ajuda diz o mesmo tempo que o código; a secção está no cartão, por cima do Xsi, e só se atualiza à vista", () => {
+  it("a ajuda diz o mesmo tempo que o código; a secção está no cartão e só se atualiza à vista", () => {
     expect(src("docs/ajuda/integracoes.md")).toContain(`a antiga deixa de funcionar ao fim de ${CENTRAL_ONENET_CACHE_S} segundos`);
     expect(src("docs/ajuda/integracoes.md")).toContain(`até ${CENTRAL_ONENET_STALE_MIN} minutos`);
     const card = src("client/src/components/central/CentralVodafoneCard.tsx");
-    expect(card.indexOf("<CentralOneNetSection />")).toBeGreaterThan(0);
-    expect(card.indexOf("<CentralOneNetSection />")).toBeLessThan(card.indexOf("<CentralXsiSection />"));
+    expect(card).toContain("<CentralOneNetSection />");
     const ui = src("client/src/components/central/CentralOneNetSection.tsx");
     expect(ui).toContain("refetchInterval: view.on ? 10_000 : false");
     expect(ui).toContain("<QueryErrorNote");
   });
 
-  it("o /api/central/sugar continua igual: não passa por aqui nem pede Basic", async () => {
-    const r = await call("/rest/v10/ping", { base: CENTRAL_SUGAR_BASE_PATH, auth: null });
-    expect(r.status).toBe(503); // o interruptor dele (CENTRAL_SUGAR) está desligado
-    expect(JSON.parse(r.body)).toMatchObject({ error: "service_unavailable" });
+  it("o endereço antigo (/api/central/sugar) não passa por aqui: responde \"acabou\" sem tocar na BD", async () => {
+    const r = await call("/rest/v10/ping", { base: "/api/central/sugar", auth: null });
+    expect(r.status).toBe(410);
     expect(r.headers["www-authenticate"]).toBeUndefined();
     expect(h.rows).toHaveLength(0);
-    expect(h.queries.some((q) => /INSERT INTO central_requests/.test(q.sql))).toBe(true);
+    expect(h.queries).toHaveLength(0);
   });
 });
