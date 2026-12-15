@@ -401,9 +401,12 @@ export async function collectDailyDriverData(targetDate: Date, opts?: { deadline
     for (const user of nonAdminUsers) {
       if (Date.now() > deadlineAt) { stoppedAtDeadline = true; break; }
       try {
-        // Fetch history from Zello
+        // Fetch history from Zello — um erro do Zello lança: não se grava nada e a conta fica por recolher
         const historyData = await getZelloUserHistory(user.name, startTs, endTs);
         const metrics = processGeoJsonHistory(historyData, speedRule);
+        const prev = existing.get(user.name);
+        // Já havia GPS deste dia e agora vem vazio: contradiz-se, fica o que havia.
+        if (prev && prev.empty === false && metrics.gpsPointsCount === 0) throw new Error("O Zello respondeu sem pontos, mas já havia GPS deste dia: ficou o que havia.");
         const gpsPoints = gpsPointsFromGeoJson(historyData);
         const excesses = speedExcesses(gpsPoints, speedRule);
         const violations = excesses.length;
@@ -449,7 +452,6 @@ export async function collectDailyDriverData(targetDate: Date, opts?: { deadline
           collectedAt: new Date().toISOString().slice(0, 19).replace("T", " "),
         };
         // Linha já existente (provisória) → atualiza a MESMA linha; senão cria.
-        const prev = existing.get(user.name);
         const historyId = prev ? (await updateDriverHistoryRow(prev.id, row), prev.id) : await createDailyDriverHistory(row);
 
         const zIntervals = intervals.get(zelloKey(user.name));

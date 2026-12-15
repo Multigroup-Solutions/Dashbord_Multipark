@@ -16,7 +16,7 @@ palavras: horas este mês, total ativos, permanentes, posto e contrato diferente
 3. Se deres entrada fora do raio do local de trabalho, fica registado com um aviso.
 4. As tuas horas do mês aparecem na tua ficha (separador **Ponto**).
 5. Se aparecer **"A tua conta está em 2 fichas ativas"**, a entrada ficou feita, mas avisa o RH: as tuas horas podem ficar divididas por duas fichas.
-6. Na **saída**, a saída e as horas ficam gravadas primeiro; o resumo do **Zello** (km, velocidades, minutos com o Zello desligado) junta-se logo a seguir. Se o Zello estiver lento ou em baixo, a saída fica feita na mesma, só sem esse resumo.
+6. Na **saída**, a saída e as horas ficam gravadas primeiro; o resumo do **Zello** (km, velocidades, minutos com o Zello desligado) junta-se logo a seguir. Se o Zello estiver lento, em baixo ou responder com erro, a saída fica feita na mesma, só sem esse resumo.
 
 ## Ponto de um mês (ficha → separador **Ponto**)
 - As setas **‹ ›** mudam o mês. Aparecem as picagens de **todos os turnos** desse mês (antes só as 30 últimas) e as **horas que contam**, com a mesma regra da folha de ordenados: turnos fechados, pelo dia (Lisboa) em que começaram. A saída de um turno da noite do último dia aparece no mês em que entraste.
