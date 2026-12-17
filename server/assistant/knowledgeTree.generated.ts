@@ -4606,7 +4606,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "Só aparece com o registo ligado.",
        "children": [],
        "container": false,
-       "chars": 1348
+       "chars": 1482
       },
       {
        "id": "central.md#perdidas",
@@ -4617,7 +4617,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "Só aparece com o registo ligado.",
        "children": [],
        "container": false,
-       "chars": 1094
+       "chars": 1352
       },
       {
        "id": "central.md#historico-da-consola",
@@ -4639,7 +4639,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "Tem um interruptor próprio (Central Vodafone: aviso no ecrã quando toca; vem desligado) e só funciona com o registo de chamadas ligado.",
        "children": [],
        "container": false,
-       "chars": 987
+       "chars": 1024
       }
      ]
     },

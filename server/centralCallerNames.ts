@@ -7,6 +7,7 @@
  * aparecem a quem já tem acesso ao módulo respetivo, dentro das cidades dele,
  * com as mesmas regras das páginas (requireAccess + cityScope).
  */
+import { TRPCError } from "@trpc/server";
 import { sql } from "drizzle-orm";
 import { canAccess, requireAccess } from "./_core/access";
 import { cityScope, scopedProjectIds } from "./cityScope";
@@ -107,38 +108,48 @@ export function partyNumber(p: Party): { phone: string | null; hidden: boolean }
   return { phone: p.remoteE164 ?? (p.remoteRaw?.trim() || null), hidden: !p.remoteE164 && isHiddenNumber(p.remoteRaw) };
 }
 
+/** O que junta as perdidas da mesma origem; os ocultos ficam todos juntos. */
+export function partyKey(p: Pick<Party, "remoteRaw" | "remoteE164">): string {
+  const { phone, hidden } = partyNumber({ ...p, internal: false });
+  return hidden ? "oculto" : String(phone);
+}
+
 export interface CallerBooking { code: string; status: string | null; plate: string | null; park: string | null; checkIn: string | null; checkOut: string | null; href: string }
 /** Prazo da leitura na BD da Multipark: o aviso já está no ecrã com o nome. */
 const BOOKING_TIMEOUT_MS = 4_000;
 
 /**
  * A reserva atual (ou a próxima) deste telefone, lida ao vivo na BD da
- * Multipark. Sem acesso às Reservas → "none"; se a leitura falhar ou demorar →
- * "failed".
+ * Multipark. "ok" sem reserva = viu-se e não há (`allCities: false` → nas cidades
+ * da pessoa). "no_access" = sem acesso às Reservas: nem se pergunta. "failed" = a
+ * leitura falhou ou demorou.
  */
-export async function bookingOfCaller(user: User, e164: string): Promise<{ status: "ok"; booking: CallerBooking | null } | { status: "none" | "failed" }> {
+export async function bookingOfCaller(user: User, e164: string): Promise<{ status: "ok"; booking: CallerBooking | null; allCities: boolean } | { status: "no_access" | "failed" }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const read = asModule(user, "reservas_operacoes", async () => {
       const { requestCities, searchLiveBookings } = await import("./multiparkDb/bookingSearch");
-      return searchLiveBookings({ phone: e164 }, { cities: await requestCities(), limit: 50 });
+      const cities = await requestCities();
+      return { allCities: cities === undefined, rows: await searchLiveBookings({ phone: e164 }, { cities, limit: 50 }) };
     });
     read.catch(() => null);
-    const rows = await Promise.race([read, new Promise<never>((_r, reject) => { timer = setTimeout(() => reject(Object.assign(new Error("RESERVA_TIMEOUT"), { code: "RESERVA_TIMEOUT" })), BOOKING_TIMEOUT_MS); })]);
-    if (!rows) return { status: "none" };
+    const found = await Promise.race([read, new Promise<never>((_r, reject) => { timer = setTimeout(() => reject(Object.assign(new Error("RESERVA_TIMEOUT"), { code: "RESERVA_TIMEOUT" })), BOOKING_TIMEOUT_MS); })]);
+    if (!found) return { status: "no_access" };
+    const { rows, allCities } = found;
     const ms = (v: string | null) => { const t = v ? Date.parse(`${v.replace(" ", "T")}Z`) : NaN; return Number.isFinite(t) ? t : null; };
     // A pesquisa compara só os últimos 9 algarismos: fora os que, lidos por inteiro, são outro número
     const own = rows.filter((r) => { const k = phoneKey(r.clientPhone); return !k || k === e164; }).map((row) => ({ row, status: row.status, checkIn: ms(row.checkIn) }));
     const hit = currentOrNextBooking(own, Date.now());
-    if (!hit) return { status: "ok", booking: null };
+    if (!hit) return { status: "ok", booking: null, allCities };
     const { row } = hit;
     const code = row.bookingNumber ?? row.externalId;
     const iso = (v: string | null) => (ms(v) === null ? null : new Date(ms(v)!).toISOString());
-    return { status: "ok", booking: {
+    return { status: "ok", allCities, booking: {
       code, status: row.status, plate: row.licensePlate, park: row.parkName, checkIn: iso(row.checkIn), checkOut: iso(row.checkOut),
       href: `/operacoes?tab=dia&q=${encodeURIComponent(code)}${hit.checkIn === null ? "" : `&de=${lisbonDayOf(hit.checkIn)}`}`,
     } };
   } catch (e) {
+    if (e instanceof TRPCError && e.code === "FORBIDDEN") return { status: "no_access" };
     console.warn("[central-chamadas] reserva por ler:", centralErrCode(e));
     return { status: "failed" };
   } finally { clearTimeout(timer); }

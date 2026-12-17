@@ -7,7 +7,7 @@
  * Só é montado para quem tem um número e com o interruptor ligado
  * (DashboardLayout). Com a página escondida não há stream nem perguntas.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { PhoneIncoming, X } from "lucide-react";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -16,11 +16,13 @@ import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { fmtPhone } from "@/components/crm/crmUi";
 import { fmtPTDateTime } from "@/lib/lisbonTime";
-import { CENTRAL_CALL_STREAM_PATH } from "@shared/centralPhoneCalls";
-import { CALL_STREAM_REOPEN_MS } from "@shared/whatsappCallSignal";
+import { listenToCentralCalls } from "@/lib/centralCallStream";
+import { centralRingPollMs } from "@shared/centralPhoneCalls";
 
-const POLL_WITH_STREAM_MS = 60_000;
-const POLL_ALONE_MS = 10_000;
+/** "Desligado" e ainda assim montado (o interruptor acabou de mudar e os servidores não o souberam ao mesmo tempo): volta a perguntar ao fim disto. */
+const OFF_RETRY_MS = 60_000;
+/** A reserva que não deu para ler: volta a tentar enquanto o telefone tocar. */
+const BOOKING_RETRY_MS = 15_000;
 
 function usePageVisible(): boolean {
   const [visible, setVisible] = useState(() => document.visibilityState !== "hidden");
@@ -32,38 +34,27 @@ function usePageVisible(): boolean {
   return visible;
 }
 
-/** Liga-se ao stream enquanto `on`; recusado ou fechado de vez, volta a tentar aos 30 s. Devolve se está ligado. */
-function useCallStream(on: boolean, onSignal: () => void): boolean {
-  const [connected, setConnected] = useState(false);
-  const signal = useRef(onSignal);
-  signal.current = onSignal;
-  useEffect(() => {
-    if (!on || typeof EventSource === "undefined") return;
-    let es: EventSource | null = null;
-    let reopen: ReturnType<typeof setTimeout> | undefined;
-    const open = () => {
-      es = new EventSource(CENTRAL_CALL_STREAM_PATH);
-      es.onopen = () => setConnected(true);
-      for (const ev of ["ring", "ring-cleared"]) es.addEventListener(ev, () => signal.current());
-      es.onerror = () => {
-        setConnected(false);
-        if (es?.readyState === EventSource.CLOSED) reopen = setTimeout(open, CALL_STREAM_REOPEN_MS);
-      };
-    };
-    open();
-    return () => { clearTimeout(reopen); es?.close(); setConnected(false); };
-  }, [on]);
-  return connected;
-}
-
 export function CentralCallAlert() {
   const visible = usePageVisible();
   const utils = trpc.useUtils();
   const [closed, setClosed] = useState<ReadonlySet<number>>(() => new Set());
-  const connected = useCallStream(visible, () => { void utils.central.ringing.invalidate(); });
-  const q = trpc.central.ringing.useQuery(undefined, { enabled: visible, refetchInterval: connected ? POLL_WITH_STREAM_MS : POLL_ALONE_MS, retry: false, staleTime: 0 });
-  const off = q.data?.on === false;
-  useEffect(() => { if (off) void utils.central.setup.invalidate(); }, [off, utils]); // desligado ou sem número: o DashboardLayout tira este componente
+  const [stream, setStream] = useState(false);
+  const [off, setOff] = useState(false);
+  const listening = visible && !off;
+  useEffect(() => (listening ? listenToCentralCalls({ signal: () => void utils.central.ringing.invalidate(), connected: setStream }) : undefined), [listening, utils]);
+  const q = trpc.central.ringing.useQuery(undefined, {
+    enabled: listening, retry: false, staleTime: 0,
+    refetchInterval: (query) => centralRingPollMs({ stream, onScreen: !!query.state.data?.calls.length }),
+  });
+  // Desligado ou sem número: para tudo e volta a ver o que está ligado; o DashboardLayout tira este componente
+  const answeredOff = q.isFetchedAfterMount && q.data?.on === false;
+  useEffect(() => { if (answeredOff) setOff(true); }, [answeredOff, q.dataUpdatedAt]);
+  useEffect(() => {
+    if (!off) return;
+    void utils.central.setup.invalidate();
+    const t = setTimeout(() => setOff(false), OFF_RETRY_MS);
+    return () => clearTimeout(t);
+  }, [off, utils]);
   const calls = (q.data?.calls ?? []).map((c) => ({ ...c, until: q.dataUpdatedAt + c.expiresInMs }));
 
   // O relógio só anda enquanto houver um aviso por acabar
@@ -87,9 +78,18 @@ export function CentralCallAlert() {
 
 type Ringing = inferRouterOutputs<AppRouter>["central"]["ringing"]["calls"][number];
 
+const settled = (status: string | undefined) => status === "ok" || status === "no_access";
+
 function CallCard({ call: c, onClose }: { call: Ringing; onClose: () => void }) {
-  const q = trpc.central.ringingBooking.useQuery({ id: c.id }, { enabled: c.external, staleTime: Infinity, retry: false, refetchOnWindowFocus: false });
+  const q = trpc.central.ringingBooking.useQuery({ id: c.id }, {
+    enabled: c.external, retry: false, refetchOnWindowFocus: false,
+    // Só se guarda uma resposta certa; o que falhou volta a tentar-se
+    staleTime: (query) => (settled(query.state.data?.status) ? Infinity : 0),
+    refetchInterval: (query) => (settled(query.state.data?.status) ? false : BOOKING_RETRY_MS),
+  });
   const booking = q.data?.status === "ok" ? q.data.booking : null;
+  const note = q.isError || q.data?.status === "failed" ? "Não deu para ver a reserva."
+    : q.data?.status === "ok" && !booking ? `Sem reserva atual nem próxima${q.data.allCities ? "" : " nas tuas cidades"}.` : null;
   const number = c.targetName ? `${c.targetName} (${fmtPhone(c.target)})` : fmtPhone(c.target);
   return (
     <div role="status" aria-label={`Chamada de ${c.who?.name ?? (c.hidden ? "número oculto" : c.phone)}`} className="rounded-xl border bg-card shadow-2xl p-3 animate-in slide-in-from-top-2">
@@ -107,6 +107,7 @@ function CallCard({ call: c, onClose }: { call: Ringing; onClose: () => void }) 
               </span>
             </div>
           )}
+          {note && <div className="mt-1 text-xs text-muted-foreground">{note}</div>}
         </div>
         <button type="button" aria-label="Fechar" className="opacity-60 hover:opacity-100" onClick={onClose}><X className="h-4 w-4" /></button>
       </div>

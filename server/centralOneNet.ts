@@ -42,6 +42,7 @@ import {
 } from "../shared/centralOneNet";
 import { CENTRAL_CALLS_FLAG } from "../shared/centralPhoneCalls";
 import { interpretNotice } from "./centralOneNetCalls";
+import { NOT_SENT, connectionError, errCode, failure, within } from "./centralOneNetDb";
 
 const CACHE_MS = CENTRAL_ONENET_CACHE_S * 1000;
 /** Depois de uma leitura falhada só se volta a tentar a BD passado isto. */
@@ -54,8 +55,6 @@ const INSERT_TIMEOUT_MS = 10_000;
 const ATTEMPT_TIMEOUT_MS = 3_000;
 const REQUEST_TIMEOUT_MS = 12_000;
 const RETRY_PAUSE_MS = 250;
-/** Erros a abrir a ligação: o INSERT nem chegou a ser enviado, por isso repetir não duplica. */
-const NOT_SENT = new Set(["ER_CON_COUNT_ERROR", "ER_TOO_MANY_USER_CONNECTIONS", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"]);
 const BODY_LIMIT = "64kb";
 
 /** Teto por IP dos pedidos com a credencial certa, e (à parte) dos que vêm sem credencial: folgado, há rajadas. */
@@ -82,25 +81,7 @@ const isoMs = (v: unknown): string | null => {
   const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(\.\d{1,3})?/.exec(v instanceof Date ? v.toISOString() : String(v ?? ""));
   return m ? `${m[1]}T${m[2]}${m[3] ?? ""}Z` : null;
 };
-const failure = (code: string) => Object.assign(new Error(code), { code });
-/** A ligação não abriu ou caiu (e não um erro da consulta, como a tabela não existir). */
-const connectionError = (e: unknown) => NOT_SENT.has(errCode(e)) || /^(PROTOCOL_\w+|E[A-Z]+)$/.test(errCode(e));
 const pause = () => new Promise((r) => setTimeout(r, RETRY_PAUSE_MS));
-/** O resultado de `work`, ou um erro com este código ao fim de `ms`. O que ficar pendurado não dá rejeições por tratar. */
-async function within<T>(work: Promise<T>, ms: number, code: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([work, new Promise<never>((_r, reject) => { timer = setTimeout(() => reject(failure(code)), Math.max(0, ms)); })]);
-  } finally {
-    clearTimeout(timer);
-    work.catch(() => null);
-  }
-}
-/** Só o código do erro: a mensagem do drizzle traz os valores da consulta (telefones). */
-const errCode = (e: unknown): string => {
-  const x = e as { code?: unknown; cause?: { code?: unknown }; name?: unknown } | null;
-  return String(x?.cause?.code ?? x?.code ?? x?.name ?? "erro").slice(0, 60);
-};
 
 // ─── Credencial ─────────────────────────────────────────────────────────────
 

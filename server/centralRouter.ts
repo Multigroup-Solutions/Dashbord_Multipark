@@ -12,6 +12,7 @@ import { getDb, logActivity } from "./db";
 import { CENTRAL_CALL_MONTHS, centralPersonHref, employeeFichaHref, parseContactRef } from "../shared/centralCalls";
 import { lisbonDayOf, lisbonMidnightUtcMs } from "../shared/lisbonDay";
 import { can } from "../shared/access";
+import { countCalls } from "../shared/centralPhoneCalls";
 import type { Targets } from "./centralOneNetCalls";
 
 const superOnly = protectedProcedure.use(({ ctx, next }) => {
@@ -179,43 +180,57 @@ export const centralRouter = router({
       };
     })),
 
-  /** As perdidas de fora, agrupadas por número: por tratar, ou as já marcadas como tratadas. */
+  /**
+   * As perdidas de fora. Por tratar: juntas por número de telefone. Já tratadas:
+   * cada marcação à parte (quem e quando), para o "Desfazer" repor só essa.
+   */
   missed: protectedProcedure
     .input(z.object({ handled: z.boolean().default(false) }).prefault({}))
     .query(({ ctx, input }) => readable(async () => {
       const { calls, db, seesAll, targets } = await liveAccess(ctx.user);
       await calls.sweepBriefly(db);
       const [{ rows, truncated }, all] = await Promise.all([calls.listMissed(db, targets, input.handled), calls.listNumbers(db)]);
-      const { callerNames, partyNumber } = await import("./centralCallerNames");
+      const { callerNames, partyKey, partyNumber } = await import("./centralCallerNames");
+      const { withOverrides } = await import("./_core/access");
       const parties = rows.map((r) => ({ ...r, internal: false }));
       const who = await callerNames(db, ctx.user, parties, all);
       const groups = new Map<string, typeof parties>();
       for (const r of parties) {
-        const { phone, hidden } = partyNumber(r);
-        const key = hidden ? "" : String(phone);
+        const key = input.handled ? `${partyKey(r)}|${r.handledAt}|${r.handledById}` : partyKey(r);
         groups.set(key, [...(groups.get(key) ?? []), r]);
       }
       const label = new Map(all.map((n) => [n.target, n.name]));
       return {
         seesAll, truncated, hasNumbers: targets === null || targets.length > 0,
-        groups: [...groups.entries()].map(([key, list]) => ({
-          key: key || "oculto", ...partyNumber(list[0]), who: who(list[0]), ids: list.map((r) => r.id), times: list.length, lastAt: toIso(list[0].startedAt)!,
-          numbers: [...new Set(list.map((r) => r.target))].map((t) => ({ target: t, name: label.get(t) ?? null })),
-          handledBy: list[0].handledBy, handledAt: toIso(list[0].handledAt),
-        })),
+        canMark: can(withOverrides(ctx.user), "central", "edit"),
+        groups: [...groups.entries()].map(([key, list]) => {
+          const number = partyNumber(list[0]);
+          return {
+            key, ...number, who: who(list[0]), ids: list.map((r) => r.id), times: countCalls(list, !number.hidden), lastAt: toIso(list[0].startedAt)!,
+            numbers: [...new Set(list.map((r) => r.target))].map((t) => ({ target: t, name: label.get(t) ?? null })),
+            handledBy: list[0].handledBy, handledAt: toIso(list[0].handledAt),
+          };
+        }),
       };
     })),
 
-  /** "Já tratei" e desfazer. Só perdidas de números que a pessoa vê; basta uma de outro número para recusar tudo. */
+  /** Quantos números de telefone têm perdidas por tratar: só a contagem do separador, sem nomes. */
+  missedCount: protectedProcedure.query(({ ctx }) => readable(async () => {
+    const { calls, db, targets } = await liveAccess(ctx.user);
+    const { partyKey } = await import("./centralCallerNames");
+    return new Set((await calls.missedPhones(db, targets)).map(partyKey)).size;
+  })),
+
+  /** "Já tratei" e desfazer. Só perdidas de números que a pessoa vê; basta uma de outro número para recusar tudo. Devolve as que mudaram, para o "Desfazer". */
   missedHandled: protectedProcedure
     .input(z.object({ ids: z.array(z.number().int().positive()).min(1).max(500), handled: z.boolean() }))
     .mutation(({ ctx, input }) => readable(async () => {
       const { calls, db, targets } = await liveAccess(ctx.user, "edit");
-      if ((await calls.setMissedHandled(db, targets, input.ids, input.handled, ctx.user.id)) === "forbidden")
-        throw new TRPCError({ code: "FORBIDDEN", message: "Essa chamada perdida não é de um número teu." });
-      await logActivity({ userId: ctx.user.id, action: "update", entity: "central_missed", entityId: input.ids[0],
-        details: `${input.ids.length === 1 ? "1 chamada perdida" : `${input.ids.length} chamadas perdidas`} da central ${input.handled ? "marcadas como tratadas" : "de volta à lista por tratar"}` }).catch(() => null);
-      return { ok: true };
+      const done = await calls.setMissedHandled(db, targets, input.ids, input.handled, ctx.user.id);
+      if (done === "forbidden") throw new TRPCError({ code: "FORBIDDEN", message: "Essa chamada perdida não é de um número teu." });
+      if (done.ids.length) await logActivity({ userId: ctx.user.id, action: "update", entity: "central_missed", entityId: done.ids[0],
+        details: `${done.calls === 1 ? "1 chamada perdida" : `${done.calls} chamadas perdidas`} da central ${input.handled ? "marcadas como tratadas" : "de volta à lista por tratar"}` }).catch(() => null);
+      return { ids: done.ids };
     })),
 
   /** As que estão a tocar num número da própria pessoa (aviso no ecrã). Só as dela, mesmo para quem vê todas as chamadas. `on: false` = já não há nada para ouvir. */
@@ -241,7 +256,7 @@ export const centralRouter = router({
       const { popupNumbers } = await import("./centralCallStream");
       const { liveCallsFor } = await import("./centralOneNetCalls");
       const call = (await liveCallsFor(await dbOrThrow(), await popupNumbers(ctx.user))).find((c) => c.id === input.id);
-      if (!call?.remoteE164) return { status: "none" as const };
+      if (!call?.remoteE164) return { status: "not_ringing" as const };
       const { bookingOfCaller } = await import("./centralCallerNames");
       return bookingOfCaller(ctx.user, call.remoteE164);
     })),

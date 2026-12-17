@@ -21,10 +21,10 @@ export const CENTRAL_POPUP_FLAG = "CENTRAL_ONENET_POPUP";
 export const CENTRAL_NO_NEWS_MIN = 5;
 /** Atendida e sem aviso do fim, ao fim disto deixa de estar "em curso". */
 export const CENTRAL_NO_END_H = 6;
-/** Atendida noutro número: folga entre avisos da mesma chamada (chegam com segundos de diferença). */
-export const CENTRAL_OVERLAP_S = 5;
 /** Até onde vai a lista das perdidas. */
 export const CENTRAL_MISSED_DAYS = 30;
+/** De quanto em quanto tempo o browser pergunta o que está a tocar: com uma chamada no ecrã, só à espera do sinal do stream, e sem stream. */
+export const centralRingPollMs = (o: { stream: boolean; onScreen: boolean }): number => (!o.stream ? 10_000 : o.onScreen ? 15_000 : 60_000);
 /** O aviso no ecrã: nunca mais do que isto a tocar, e isto depois de atendida. */
 export const CENTRAL_POPUP_RING_S = 90;
 export const CENTRAL_POPUP_ANSWERED_S = 8;
@@ -47,6 +47,7 @@ export function readCentralNumber(raw: unknown): { e164: string | null; internal
   const international = /^\s+\d|^\s*\+/.test(text);
   const digits = text.replace(/[\s().-]/g, "").replace(/^\+/, "");
   if (!/^\d+$/.test(digits)) return { e164: null, internal: null };
+  if (/^0+$/.test(digits)) return { e164: null, internal: null }; // só zeros: é um número oculto
   if (digits.length <= INTERNAL_MAX_DIGITS) return { e164: null, internal: digits };
   if (digits.startsWith("0")) return { e164: normalizePhoneE164(digits), internal: null };
   if (digits.length === 9 && !international) return { e164: `+351${digits}`, internal: null };
@@ -69,8 +70,8 @@ export function internalName(ext: string, named: ReadonlyMap<string, string>): s
   return named.get(ext) ?? (ext.length === 4 ? named.get(ext.slice(1)) ?? null : null);
 }
 
-/** Sem nenhum algarismo (vazio, "anonymous"…): o número veio oculto. PURA. */
-export const isHiddenNumber = (raw: string | null | undefined): boolean => !/\d/.test(raw ?? "");
+/** Sem nenhum algarismo, ou só zeros (vazio, "anonymous", "0"…): o número veio oculto. PURA. */
+export const isHiddenNumber = (raw: string | null | undefined): boolean => !/[1-9]/.test(raw ?? "");
 
 // ─── Aviso → chamada ────────────────────────────────────────────────────────
 
@@ -173,9 +174,31 @@ export function centralCallState(
   return now - c.startedAt > CENTRAL_NO_NEWS_MIN * 60_000 ? "unknown" : "ringing";
 }
 
-/** Segundos ao telefone (do atender ao fim), ou null se não houver as duas pontas. PURA. */
+/** Segundos ao telefone (do atender ao fim), ou null se faltar uma ponta ou se o fim chegou antes do atender (não se sabe quanto durou). PURA. */
 export function centralTalkSeconds(c: { connectedAt: number | null; endedAt: number | null }): number | null {
-  return c.connectedAt === null || c.endedAt === null ? null : Math.max(0, Math.round((c.endedAt - c.connectedAt) / 1000));
+  return c.connectedAt === null || c.endedAt === null || c.endedAt < c.connectedAt ? null : Math.round((c.endedAt - c.connectedAt) / 1000);
+}
+
+/**
+ * Quantas vezes alguém ligou, a partir das linhas (uma por número da central que
+ * tocou): a mesma `sessionId` é uma só chamada e, do mesmo número de fora, as
+ * que tocaram ao mesmo tempo também. `overlap: false` para os números ocultos:
+ * duas ao mesmo tempo podem ser de pessoas diferentes. PURA.
+ */
+export function countCalls(rows: ReadonlyArray<{ sessionId: string; startedAt: number; stoppedAt: number }>, overlap = true): number {
+  const sessions = new Map<string, { from: number; to: number }>();
+  for (const r of rows) {
+    const s = sessions.get(r.sessionId);
+    sessions.set(r.sessionId, { from: Math.min(s?.from ?? r.startedAt, r.startedAt), to: Math.max(s?.to ?? r.stoppedAt, r.stoppedAt) });
+  }
+  if (!overlap) return sessions.size;
+  let n = 0;
+  let until = -Infinity;
+  for (const s of [...sessions.values()].sort((a, b) => a.from - b.from)) {
+    if (s.from >= until) n += 1;
+    until = Math.max(until, s.to);
+  }
+  return n;
 }
 
 export const CENTRAL_STATE_LABELS: Record<CentralCallState, string> = {

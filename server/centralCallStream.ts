@@ -7,13 +7,13 @@
  *  - Sessão e permissões: pelo mesmo `protectedProcedure` das outras leituras.
  *  - Interruptor desligado ou pessoa sem número atribuído → 204, sem mais
  *    consultas. Os números da pessoa leem-se uma vez por ligação (50 s).
- *  - De 2 em 2 s, uma leitura partilhada por todo o processo (`liveCallsFor`).
+ *  - De 2 em 2 s, uma leitura partilhada por todo o processo (`streamCallsFor`).
  */
 import type { Express, Request, Response } from "express";
 import { TRPCError } from "@trpc/server";
 import { protectedProcedure, router } from "./_core/trpc";
 import { requireAccess } from "./_core/access";
-import { centralDb, centralErrCode, centralPopupEnabled, liveCallsFor, numbersOfUser } from "./centralOneNetCalls";
+import { centralDb, centralErrCode, centralPopupEnabled, numbersOfUser, streamCallsFor } from "./centralOneNetCalls";
 import { CENTRAL_CALL_STREAM_PATH } from "../shared/centralPhoneCalls";
 import {
   CALL_STREAM_HARD_STOP_MS, CALL_STREAM_MAX_DB_ERRORS, CALL_STREAM_MAX_MS, CALL_STREAM_PING_MS, CALL_STREAM_RETRY_MS, CALL_STREAM_TICK_MS, diffRinging, formatSseEvent, ringingIds,
@@ -67,7 +67,7 @@ export async function handleCentralCallStream(req: Request, res: Response): Prom
   let errors = 0;
   while (!closed && Date.now() < endAt) {
     try {
-      const next = ringingIds((await liveCallsFor(await centralDb(), numbers)).map((c) => ({ id: c.id, status: c.state })));
+      const next = ringingIds((await streamCallsFor(await centralDb(), numbers)).map((c) => ({ id: c.id, status: c.state })));
       for (const ev of diffRinging(prev, next)) write(formatSseEvent(ev));
       prev = next;
       errors = 0;

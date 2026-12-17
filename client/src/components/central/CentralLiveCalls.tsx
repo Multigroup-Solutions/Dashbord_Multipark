@@ -148,18 +148,19 @@ function NumberLabel({ target, number }: { target: string; number?: { name: stri
   );
 }
 
-/** A lista por tratar, pedida uma só vez: o separador mostra a contagem e o conteúdo usa a mesma. */
-export function useMissedCalls(handled: boolean) {
-  return trpc.central.missed.useQuery({ handled }, { refetchInterval: REFRESH_MS });
+/** Quantos números faltam tratar: só a contagem, para o separador. As listas só se pedem no separador aberto. */
+export function useMissedCount(): number {
+  return trpc.central.missedCount.useQuery(undefined, { refetchInterval: REFRESH_MS }).data ?? 0;
 }
 
 export function CentralMissedTab() {
   const utils = trpc.useUtils();
   const [handled, setHandled] = useState(false);
-  const q = useMissedCalls(handled);
-  const mark = trpc.central.missedHandled.useMutation({ onSettled: () => utils.central.missed.invalidate(), onError: (e) => toast.error(e.message) });
+  const q = trpc.central.missed.useQuery({ handled }, { refetchInterval: REFRESH_MS });
+  const mark = trpc.central.missedHandled.useMutation({ onSettled: () => Promise.all([utils.central.missed.invalidate(), utils.central.missedCount.invalidate()]), onError: (e) => toast.error(e.message) });
   const setDone = (ids: number[], done: boolean) => mark.mutate({ ids, handled: done }, {
-    onSuccess: () => { if (done) toast.success("Marcada como tratada.", { action: { label: "Desfazer", onClick: () => setDone(ids, false) } }); },
+    // Desfaz só as que este clique marcou: as que outra pessoa já tinha marcado ficam como estavam
+    onSuccess: (r) => { if (done && r.ids.length) toast.success("Marcada como tratada.", { action: { label: "Desfazer", onClick: () => setDone(r.ids, false) } }); },
   });
   const d = q.data;
 
@@ -194,9 +195,9 @@ export function CentralMissedTab() {
             </div>
             <div className="flex gap-2">
               {!handled && !g.hidden && telHref(g.phone) && <Button asChild size="sm"><a href={telHref(g.phone)}><Phone className="mr-1.5 h-4 w-4" />Ligar</a></Button>}
-              {handled
+              {d.canMark && (handled
                 ? <Button size="sm" variant="outline" disabled={mark.isPending} onClick={() => setDone(g.ids, false)}><Undo2 className="mr-1.5 h-4 w-4" />Desfazer</Button>
-                : <Button size="sm" variant="outline" disabled={mark.isPending} onClick={() => setDone(g.ids, true)}><Check className="mr-1.5 h-4 w-4" />Já tratei</Button>}
+                : <Button size="sm" variant="outline" disabled={mark.isPending} onClick={() => setDone(g.ids, true)}><Check className="mr-1.5 h-4 w-4" />Já tratei</Button>)}
             </div>
           </div>
         ))}

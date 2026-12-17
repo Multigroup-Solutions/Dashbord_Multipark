@@ -18,7 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMultisPage } from "@/components/assistant/useMultisPage";
 import { QueryErrorNote } from "@/components/QueryErrorNote";
-import { CentralCallsTab, CentralMissedTab, useMissedCalls } from "@/components/central/CentralLiveCalls";
+import { CentralCallsTab, CentralMissedTab, useMissedCount } from "@/components/central/CentralLiveCalls";
 import { usePersistedState } from "@/hooks/usePersistedState";
 import { fmtPTDateTime } from "@/lib/lisbonTime";
 import { fmtPhone } from "@/components/crm/crmUi";
@@ -38,7 +38,7 @@ export default function CentralPage() {
 function LiveCentral() {
   const [tab, setTab] = usePersistedState<CentralTab>("central.tab", "chamadas");
   useMultisPage({ tab });
-  const pending = useMissedCalls(false).data?.groups.length ?? 0;
+  const pending = useMissedCount();
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold flex items-center gap-2"><PhoneCall className="h-5 w-5" />Central</h1>

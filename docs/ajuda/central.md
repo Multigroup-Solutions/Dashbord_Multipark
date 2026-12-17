@@ -29,22 +29,22 @@ Só aparece com o registo ligado.
 - **Filtros**: **Hoje / 7 dias / 30 dias / Tudo**; todas, recebidas, feitas, atendidas, perdidas ou não atenderam; e, para quem vê mais do que um, o **número da central**.
 - **Cada chamada**: quando começou, recebida ou feita, com quem, o número (carrega para ligar), o estado, a duração e o número da central, com as pessoas desse número.
 - **Com quem**: colaborador, cliente ou contacto, encontrado pelo telefone. Se vários tiverem o mesmo número, diz quantos são e não escolhe nenhum. Um número interno mostra o nome que o super admin lhe deu. Cada pessoa tem mais do que um número interno, conforme o aparelho de onde liga: 1410 mostra o nome do 410, com o 1410 ao lado.
-- **Duração**: conta desde que foi atendida até acabar.
+- **Duração**: conta desde que foi atendida até acabar. Aparece "—" se não se souber.
 - **Estados**:
   - **A tocar** (ou **A chamar**, nas feitas) e **Em curso**.
   - **Atendida**.
   - **Perdida**: recebida e ninguém atendeu. Não se sabe se tocou até ao fim ou se alguém a rejeitou.
-  - **Atendida noutro número**: aqui ninguém atendeu, mas a mesma chamada foi atendida noutro número da central.
+  - **Atendida noutro número**: aqui ninguém atendeu, mas a mesma chamada foi atendida noutro número da central. Se a mesma empresa ligar duas vezes ao mesmo tempo e só uma for atendida, a outra continua **Perdida**.
   - **Não atenderam**: feita, e do outro lado ninguém atendeu.
   - **Sem informação**: a Vodafone avisou que começou, mas não como acabou. Não quer dizer que foi perdida.
 - Mostra no máximo as 300 mais recentes. Com a página aberta, atualiza-se sozinha de 30 em 30 segundos.
 
 ## Perdidas
 Só aparece com o registo ligado. São as chamadas **de fora** que ninguém atendeu nos últimos 30 dias, para alguém ligar de volta. O separador mostra quantos números faltam tratar.
-- Estão **juntas por número de telefone**: quantas vezes ligou, a hora da última e para que número da central.
+- Estão **juntas por número de telefone**: quantas vezes ligou (uma chamada que toca em vários números, ou várias ao mesmo tempo, conta como uma), a hora da última e para que número da central.
 - **Ligar** abre o telefone do computador ou o marcador do telemóvel.
-- **Já tratei** tira esse número da lista. **Desfazer** volta a pô-lo: logo no aviso que aparece, ou mais tarde em **Já tratadas**, que diz quem tratou e quando. Se a pessoa voltar a ligar e ninguém atender, aparece outra vez.
-- **Saem sozinhas** quando, depois da perdida, alguém liga para esse número pela central (mesmo que a pessoa não atenda), ou quando ela volta a ligar e é atendida, em qualquer número da central. Uma chamada feita de outro telefone, ou pelo WhatsApp, não conta: aí carrega em **Já tratei**.
+- **Já tratei** tira esse número da lista. **Desfazer** volta a pô-lo: logo no aviso que aparece, ou mais tarde em **Já tratadas**, onde cada marcação aparece à parte, com quem tratou e quando; desfazer uma não mexe nas outras. Só vê estes botões quem pode editar na Central. Se a pessoa voltar a ligar e ninguém atender, aparece outra vez.
+- **Saem sozinhas** quando, depois da perdida, alguém liga para esse número pela central (mesmo que a pessoa não atenda), ou quando ela volta a ligar e é atendida, em qualquer número da central. Só contam chamadas que começaram depois de a perdida acabar. Uma chamada feita de outro telefone, ou pelo WhatsApp, não conta: aí carrega em **Já tratei**.
 - **Número oculto**: não dá para ligar de volta nem para saber se são a mesma pessoa. Ficam todas juntas numa linha e só saem com **Já tratei**.
 - As chamadas **internas** perdidas não entram aqui; estão em Chamadas.
 
@@ -61,7 +61,7 @@ As chamadas que a **consola da Vodafone** (One Net Attendant Console) registou n
 Tem um interruptor próprio (**Central Vodafone: aviso no ecrã quando toca**; vem desligado) e só funciona com o registo de chamadas ligado.
 - Aparece em **qualquer página** da dashboard, a quem está no número que está a tocar. Admin e super admin só o veem nos números em que estiverem.
 - **Não faz som**: o telefone já toca. Também não atende a chamada; atende no telefone.
-- Mostra o **nome**, o número e **Abrir ficha**. Quem tem acesso às Reservas vê ainda a **reserva** atual ou a próxima desse telefone, nas suas cidades. Se a Multipark demorar ou falhar, o aviso aparece na mesma, só com o nome.
-- Chega **alguns segundos depois** de o telefone começar a tocar, porque a Vodafone demora a avisar.
+- Mostra o **nome**, o número e **Abrir ficha**. Quem tem acesso às Reservas vê ainda a **reserva** atual ou a próxima desse telefone, nas suas cidades. Se não houver, diz que não há; se a Multipark demorar ou falhar, diz que não deu para ver e volta a tentar enquanto toca. O nome aparece na mesma.
+- Chega **alguns segundos depois** de o telefone começar a tocar.
 - **Desaparece** quando a chamada acaba, uns segundos depois de ser atendida, no **x**, e sempre ao fim de um minuto e meio.
 - Só funciona com a dashboard aberta e à vista. Depois de o super admin ligar o interruptor ou te pôr num número, **recarrega a página** para começares a ver.

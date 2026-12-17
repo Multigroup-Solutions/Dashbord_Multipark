@@ -15,13 +15,16 @@
 import { sql, type SQL } from "drizzle-orm";
 import { waitUntil } from "@vercel/functions";
 import { getDb } from "./db";
+import { connectionError, errCode as centralErrCode, within } from "./centralOneNetDb";
 import { ensureFeatureFlagOverrides, isFeatureEnabled } from "./_core/featureFlags";
 import { automationFlagDefault } from "../shared/appSettings";
 import {
-  CENTRAL_CALLS_FLAG, CENTRAL_MISSED_DAYS, CENTRAL_OVERLAP_S, CENTRAL_POPUP_ANSWERED_S, CENTRAL_POPUP_FLAG, CENTRAL_POPUP_RING_S,
+  CENTRAL_CALLS_FLAG, CENTRAL_MISSED_DAYS, CENTRAL_POPUP_ANSWERED_S, CENTRAL_POPUP_FLAG, CENTRAL_POPUP_RING_S,
   centralCallState, centralTalkSeconds, foldPatches, patchOfNotice, type CentralCallPatch, type CentralCallState, type CentralDirection,
 } from "../shared/centralPhoneCalls";
 import { lisbonDayOf, addDays, lisbonMidnightUtcMs } from "../shared/lisbonDay";
+
+export { centralErrCode };
 
 export interface Db { execute(q: SQL): Promise<unknown> }
 
@@ -46,11 +49,6 @@ const msOf = (v: unknown): number | null => {
   if (v == null || v === "") return null;
   const t = v instanceof Date ? v.getTime() : Date.parse(`${String(v).replace(" ", "T").replace(/Z$/, "")}Z`);
   return Number.isFinite(t) ? t : null;
-};
-/** Só o código do erro: a mensagem do drizzle traz os valores da consulta (telefones). */
-export const centralErrCode = (e: unknown): string => {
-  const x = e as { code?: unknown; cause?: { code?: unknown }; name?: unknown } | null;
-  return String(x?.cause?.code ?? x?.code ?? x?.name ?? "erro").slice(0, 60);
 };
 
 // ─── Interruptores ──────────────────────────────────────────────────────────
@@ -105,6 +103,40 @@ export async function applyNotices(db: Db, notices: RawNotice[]): Promise<void> 
   await db.execute(sql`UPDATE central_onenet_events SET interpretedAt = ${now} WHERE id IN (${inList(notices.map((n) => n.id))}) AND interpretedAt IS NULL`);
 }
 
+/** Uma escrita ou leitura pendurada não para a fila do processo: ao fim disto conta como falha de ligação. */
+const DB_TIMEOUT_MS = 10_000;
+const DB_TIMEOUT = "CENTRAL_TIMEOUT";
+const timed = (db: Db): Db => ({ execute: (q) => within(db.execute(q), DB_TIMEOUT_MS, DB_TIMEOUT) });
+
+/** Avisos que falharam sozinhos → quando se volta a tentar. Entretanto o varrimento passa-lhes à frente. */
+const failing = new Map<number, number>();
+const FAILING_RETRY_MS = 10 * 60_000;
+const FAILING_MAX = 1_000;
+/** Com mais falhas do que isto seguidas o mal não é de um aviso: para-se. */
+const FAILURES_MAX = 20;
+
+/**
+ * Interpreta um bloco. Se falhar por causa do que lá vem, parte-o ao meio até
+ * isolar o aviso que falha, que fica por interpretar e para mais tarde; os
+ * outros passam. Se a BD não responder (ou falhar tudo), lança.
+ */
+async function applyAround(db: Db, notices: RawNotice[], budget = { left: FAILURES_MAX }): Promise<void> {
+  try { await applyNotices(db, notices); } catch (e) {
+    if (connectionError(e) || centralErrCode(e) === DB_TIMEOUT) throw e;
+    if (notices.length > 1) {
+      const half = Math.ceil(notices.length / 2);
+      await applyAround(db, notices.slice(0, half), budget);
+      await applyAround(db, notices.slice(half), budget);
+      return;
+    }
+    if (failing.size >= FAILING_MAX) failing.clear();
+    failing.set(notices[0].id, Date.now() + FAILING_RETRY_MS);
+    console.warn(`[central-chamadas] aviso #${notices[0].id} por interpretar:`, centralErrCode(e));
+    budget.left -= 1;
+    if (budget.left <= 0) throw e;
+  }
+}
+
 let sweeping: Promise<number> | null = null;
 let sweptAt = 0;
 /**
@@ -113,20 +145,25 @@ let sweptAt = 0;
  * processo, no máximo de `everyMs` em `everyMs`, com teto; o resto fica para a
  * vez seguinte. Sem cron: corre com os avisos e ao abrir o ecrã. Nunca lança.
  */
-export function sweepPending(db: Db, everyMs: number): Promise<number> {
+export function sweepPending(rawDb: Db, everyMs: number): Promise<number> {
   if (sweeping) return sweeping;
   if (Date.now() - sweptAt < everyMs) return Promise.resolve(0);
   const run = (async () => {
+    const db = timed(rawDb);
     const started = Date.now();
+    const budget = { left: FAILURES_MAX };
+    for (const [id, retryAt] of failing) if (retryAt <= started) failing.delete(id);
+    const skip = [...failing.keys()];
     let lastId = 0;
     let done = 0;
     try {
       for (let i = 0; i < SWEEP_MAX_BATCHES && Date.now() - started < SWEEP_MAX_MS; i++) {
         const rows = rowsOf(await db.execute(sql`SELECT /*+ MAX_EXECUTION_TIME(8000) */ id, at, paramsJson FROM central_onenet_events
-            WHERE interpretedAt IS NULL AND kind = 'evento' AND id > ${lastId} ORDER BY id LIMIT ${sql.raw(String(BATCH))}`));
+            WHERE interpretedAt IS NULL AND kind = 'evento' AND id > ${lastId} ${skip.length ? sql`AND id NOT IN (${inList(skip)})` : sql``} ORDER BY id LIMIT ${sql.raw(String(BATCH))}`));
         if (!rows.length) break;
-        await applyNotices(db, rows.map((r) => ({ id: Number(r.id), at: utcMs(msOf(r.at) ?? Date.now()), paramsJson: r.paramsJson ? String(r.paramsJson) : null })));
-        done += rows.length;
+        const before = budget.left;
+        await applyAround(db, rows.map((r) => ({ id: Number(r.id), at: utcMs(msOf(r.at) ?? Date.now()), paramsJson: r.paramsJson ? String(r.paramsJson) : null })), budget);
+        done += rows.length - (before - budget.left);
         lastId = Number(rows[rows.length - 1].id);
         if (rows.length < BATCH) break;
       }
@@ -158,21 +195,24 @@ export function interpretNotice(db: Db, notice: RawNotice): Promise<void> {
   queue.push(notice);
   draining ??= (async () => {
     await Promise.resolve(); // deixa sair primeiro a resposta ao portal
-    while (queue.length) {
+    let ok = true;
+    while (ok && queue.length) {
       const batch = queue.splice(0, BATCH);
-      try { await applyNotices(db, batch); } catch (e) {
-        console.warn("[central-chamadas] aviso por interpretar, fica para o varrimento:", centralErrCode(e));
+      try { await applyAround(timed(db), batch); } catch (e) {
+        ok = false;
+        queue = []; // a BD não responde: estão guardados, apanha-os o varrimento
+        console.warn("[central-chamadas] avisos por interpretar, ficam para o varrimento:", centralErrCode(e));
       }
     }
     draining = null; // logo a seguir a ver a fila vazia: quem chegar durante o varrimento abre outra volta
-    await sweepPending(db, SWEEP_EVERY_MS);
+    if (ok) await sweepPending(db, SWEEP_EVERY_MS);
   })();
   return draining;
 }
 
 /** Esquece o que está em memória (testes). */
 export function resetCentralCalls(): void {
-  knownTargets.clear();
+  knownTargets.clear(); failing.clear();
   sweeping = null; sweptAt = 0; queue = []; draining = null; recent = null;
 }
 
@@ -200,19 +240,19 @@ export async function listNumbers(db: Db): Promise<CentralNumber[]> {
 const MISSED = sql`(c.direction = 'in' AND c.connectedAt IS NULL AND (c.missedAt IS NOT NULL OR c.endedAt IS NOT NULL))`;
 /** Quando deixou de tocar. */
 const STOPPED = sql`COALESCE(c.missedAt, c.endedAt)`;
-const overlap = sql.raw(`INTERVAL ${CENTRAL_OVERLAP_S} SECOND`);
 /**
- * Não atendida aqui, mas atendida noutro número: a mesma chamada (sessionId), ou
- * o mesmo número de fora atendido noutro lado enquanto este tocava. Atender
- * antes ou depois não conta (uma empresa liga várias vezes do mesmo número).
+ * Não atendida aqui, mas a mesma chamada (a mesma sessionId) foi atendida noutro
+ * número. Só a mesma sessionId: uma empresa pode ter duas chamadas ao mesmo
+ * tempo do mesmo número de fora, e a que ninguém atendeu é mesmo perdida.
  */
-const ELSEWHERE = sql`(${MISSED} AND (
-    EXISTS (SELECT 1 FROM central_onenet_calls s WHERE s.sessionId = c.sessionId AND s.target <> c.target AND s.direction = 'in' AND s.connectedAt IS NOT NULL)
-    OR EXISTS (SELECT 1 FROM central_onenet_calls s WHERE s.remoteE164 = c.remoteE164 AND s.target <> c.target AND s.direction = 'in'
-      AND s.startedAt >= c.startedAt - INTERVAL 3600 SECOND AND s.startedAt <= ${STOPPED} + ${overlap}
-      AND s.connectedAt >= c.startedAt - ${overlap} AND s.connectedAt <= ${STOPPED} + ${overlap})))`;
-/** Já se falou depois: uma chamada feita para esse número, ou uma recebida dele que foi atendida, em qualquer número da central. */
-const RETURNED = sql`EXISTS (SELECT 1 FROM central_onenet_calls r WHERE r.remoteE164 = c.remoteE164 AND r.startedAt > c.startedAt
+const ELSEWHERE = sql`(${MISSED} AND EXISTS (SELECT 1 FROM central_onenet_calls s WHERE s.sessionId = c.sessionId AND s.target <> c.target AND s.direction = 'in' AND s.connectedAt IS NOT NULL))`;
+/**
+ * Já se falou depois: uma chamada feita para esse número, ou uma recebida dele
+ * que foi atendida, em qualquer número da central. Só as que COMEÇARAM depois de
+ * a perdida ter acabado; as que tocavam ao mesmo tempo não contam. `since` =
+ * início da janela da lista, para não percorrer todo o histórico do número.
+ */
+const returned = (since: string) => sql`EXISTS (SELECT 1 FROM central_onenet_calls r WHERE r.remoteE164 = c.remoteE164 AND r.startedAt >= ${since} AND r.startedAt > ${STOPPED}
     AND (r.direction = 'out' OR (r.direction = 'in' AND r.connectedAt IS NOT NULL)))`;
 
 export type CallPeriod = "hoje" | "7d" | "30d" | "tudo";
@@ -250,31 +290,50 @@ export async function listCalls(db: Db, targets: Targets, f: { period: CallPerio
   return { rows: rows.slice(0, LIST_LIMIT).map((r) => callRow(r, now)), truncated: rows.length > LIST_LIMIT };
 }
 
-export interface MissedRow { id: number; target: string; remoteRaw: string | null; remoteE164: string | null; startedAt: number; handledAt: number | null; handledBy: string | null }
-/** Perdidas de fora nos últimos CENTRAL_MISSED_DAYS dias: por tratar, ou as já marcadas como tratadas. */
+export interface MissedRow { id: number; sessionId: string; target: string; remoteRaw: string | null; remoteE164: string | null; startedAt: number; stoppedAt: number; handledAt: number | null; handledById: number | null; handledBy: string | null }
+/** As perdidas de fora nos últimos CENTRAL_MISSED_DAYS dias: por tratar, ou as já marcadas como tratadas. */
+function missedWhere(targets: Targets, handled: boolean, now: number): SQL {
+  const since = utc(now - CENTRAL_MISSED_DAYS * 86_400_000);
+  return sql`${targetSql(targets)} AND c.startedAt >= ${since} AND ${MISSED} AND c.internal = 0
+        AND ${handled ? sql`c.handledAt IS NOT NULL` : sql`c.handledAt IS NULL AND NOT ${ELSEWHERE} AND NOT ${returned(since)}`}`;
+}
 export async function listMissed(db: Db, targets: Targets, handled: boolean, now = Date.now()): Promise<{ rows: MissedRow[]; truncated: boolean }> {
   if (targets?.length === 0) return { rows: [], truncated: false };
-  const rows = rowsOf(await db.execute(sql`SELECT /*+ MAX_EXECUTION_TIME(8000) */ c.id, c.target, c.remoteRaw, c.remoteE164, c.startedAt, c.handledAt, u.name AS handledBy
+  const rows = rowsOf(await db.execute(sql`SELECT /*+ MAX_EXECUTION_TIME(8000) */ c.id, c.sessionId, c.target, c.remoteRaw, c.remoteE164, c.startedAt, ${STOPPED} AS stoppedAt, c.handledAt, c.handledByUserId, u.name AS handledBy
       FROM central_onenet_calls c LEFT JOIN users u ON u.id = c.handledByUserId
-      WHERE ${targetSql(targets)} AND c.startedAt >= ${utc(now - CENTRAL_MISSED_DAYS * 86_400_000)} AND ${MISSED} AND c.internal = 0
-        AND ${handled ? sql`c.handledAt IS NOT NULL` : sql`c.handledAt IS NULL AND NOT ${ELSEWHERE} AND NOT ${RETURNED}`}
-      ORDER BY c.startedAt DESC, c.id DESC LIMIT ${sql.raw(String(MISSED_LIMIT + 1))}`));
+      WHERE ${missedWhere(targets, handled, now)}
+      ORDER BY ${handled ? sql`c.handledAt DESC, ` : sql``}c.startedAt DESC, c.id DESC LIMIT ${sql.raw(String(MISSED_LIMIT + 1))}`));
   return {
-    rows: rows.slice(0, MISSED_LIMIT).map((r) => ({ id: Number(r.id), target: String(r.target), remoteRaw: r.remoteRaw == null ? null : String(r.remoteRaw), remoteE164: r.remoteE164 ? String(r.remoteE164) : null,
-      startedAt: msOf(r.startedAt) ?? 0, handledAt: msOf(r.handledAt), handledBy: r.handledBy ? String(r.handledBy) : null })),
+    rows: rows.slice(0, MISSED_LIMIT).map((r) => {
+      const startedAt = msOf(r.startedAt) ?? 0;
+      return { id: Number(r.id), sessionId: String(r.sessionId), target: String(r.target), remoteRaw: r.remoteRaw == null ? null : String(r.remoteRaw), remoteE164: r.remoteE164 ? String(r.remoteE164) : null,
+        startedAt, stoppedAt: msOf(r.stoppedAt) ?? startedAt, handledAt: msOf(r.handledAt), handledById: r.handledByUserId == null ? null : Number(r.handledByUserId), handledBy: r.handledBy ? String(r.handledBy) : null };
+    }),
     truncated: rows.length > MISSED_LIMIT,
   };
 }
+/** Os números de telefone com perdidas por tratar, sem mais nada (a contagem do separador). */
+export async function missedPhones(db: Db, targets: Targets, now = Date.now()): Promise<Array<{ remoteRaw: string | null; remoteE164: string | null }>> {
+  if (targets?.length === 0) return [];
+  return rowsOf(await db.execute(sql`SELECT /*+ MAX_EXECUTION_TIME(8000) */ DISTINCT c.remoteE164, CASE WHEN c.remoteE164 IS NULL THEN c.remoteRaw END AS remoteRaw
+      FROM central_onenet_calls c WHERE ${missedWhere(targets, false, now)} LIMIT 2000`)).map((r) => ({ remoteRaw: r.remoteRaw == null ? null : String(r.remoteRaw), remoteE164: r.remoteE164 ? String(r.remoteE164) : null }));
+}
 
-/** Marca (ou desfaz) perdidas como tratadas. "forbidden" se alguma não existir ou for de um número que a pessoa não vê: aí não mexe em nenhuma. */
-export async function setMissedHandled(db: Db, targets: Targets, ids: number[], handled: boolean, userId: number): Promise<"ok" | "forbidden"> {
+/**
+ * Marca (ou desfaz) perdidas como tratadas. "forbidden" se alguma não existir ou
+ * for de um número que a pessoa não vê: aí não mexe em nenhuma. Devolve as que
+ * mudaram: as que outra pessoa já tinha marcado ficam como ela as deixou.
+ */
+export async function setMissedHandled(db: Db, targets: Targets, ids: number[], handled: boolean, userId: number): Promise<{ ids: number[]; calls: number } | "forbidden"> {
   const wanted = [...new Set(ids)];
-  const seen = rowsOf(await db.execute(sql`SELECT c.id FROM central_onenet_calls c WHERE c.id IN (${inList(wanted)}) AND ${targetSql(targets)} AND ${MISSED}`));
+  const seen = rowsOf(await db.execute(sql`SELECT c.id, c.sessionId, c.handledAt FROM central_onenet_calls c WHERE c.id IN (${inList(wanted)}) AND ${targetSql(targets)} AND ${MISSED}`));
   if (seen.length !== wanted.length) return "forbidden";
-  await db.execute(handled
-    ? sql`UPDATE central_onenet_calls SET handledAt = ${utc(Date.now())}, handledByUserId = ${userId} WHERE id IN (${inList(wanted)}) AND handledAt IS NULL`
-    : sql`UPDATE central_onenet_calls SET handledAt = NULL, handledByUserId = NULL WHERE id IN (${inList(wanted)})`);
-  return "ok";
+  const change = seen.filter((r) => (r.handledAt == null) === handled);
+  const changed = change.map((r) => Number(r.id));
+  if (changed.length) await db.execute(handled
+    ? sql`UPDATE central_onenet_calls SET handledAt = ${utc(Date.now())}, handledByUserId = ${userId} WHERE id IN (${inList(changed)}) AND handledAt IS NULL`
+    : sql`UPDATE central_onenet_calls SET handledAt = NULL, handledByUserId = NULL WHERE id IN (${inList(changed)})`);
+  return { ids: changed, calls: new Set(change.map((r) => String(r.sessionId))).size };
 }
 
 // ─── A tocar agora (aviso no ecrã) ──────────────────────────────────────────
@@ -282,29 +341,40 @@ export async function setMissedHandled(db: Db, targets: Targets, ids: number[], 
 export interface LiveCall { id: number; target: string; remoteRaw: string | null; remoteE164: string | null; internal: boolean; state: "ringing" | "answered"; expiresAt: number }
 const RECENT_TTL_MS = 2_000;
 let recent: { at: number; read: Promise<LiveCall[]> } | null = null;
-/** As recebidas a tocar ou acabadas de atender, em todos os números: UMA leitura de 2 em 2 s por processo, por muita gente que esteja a ouvir. */
-function recentIncoming(db: Db): Promise<LiveCall[]> {
-  const now = Date.now();
-  if (recent && now - recent.at < RECENT_TTL_MS) return recent.read;
-  const read = (async () => rowsOf(await db.execute(sql`SELECT /*+ MAX_EXECUTION_TIME(3000) */ id, target, remoteRaw, remoteE164, internal, startedAt, connectedAt FROM central_onenet_calls
-      WHERE startedAt >= ${utc(now - CENTRAL_POPUP_RING_S * 1000)} AND direction = 'in' AND endedAt IS NULL AND (missedAt IS NULL OR connectedAt IS NOT NULL) ORDER BY id LIMIT 200`)).map((r): LiveCall => {
+/** As recebidas a tocar ou acabadas de atender; `targets` null = em todos os números. */
+async function readIncoming(db: Db, targets: Targets): Promise<LiveCall[]> {
+  return rowsOf(await db.execute(sql`SELECT /*+ MAX_EXECUTION_TIME(3000) */ c.id, c.target, c.remoteRaw, c.remoteE164, c.internal, c.startedAt, c.connectedAt FROM central_onenet_calls c
+      WHERE ${targetSql(targets)} AND c.startedAt >= ${utc(Date.now() - CENTRAL_POPUP_RING_S * 1000)} AND c.direction = 'in' AND c.endedAt IS NULL AND (c.missedAt IS NULL OR c.connectedAt IS NOT NULL) ORDER BY c.id LIMIT 200`)).map((r): LiveCall => {
     const answered = msOf(r.connectedAt);
     return {
       id: Number(r.id), target: String(r.target), remoteRaw: r.remoteRaw == null ? null : String(r.remoteRaw), remoteE164: r.remoteE164 ? String(r.remoteE164) : null, internal: Number(r.internal) === 1,
       state: answered === null ? "ringing" : "answered",
       expiresAt: answered === null ? (msOf(r.startedAt) ?? 0) + CENTRAL_POPUP_RING_S * 1000 : answered + CENTRAL_POPUP_ANSWERED_S * 1000,
     };
-  }))();
-  const mine = { at: now, read };
-  recent = mine;
-  read.catch(() => { if (recent === mine) recent = null; });
-  return read;
+  });
 }
-/** As que interessam a quem está nestes números. */
+/** Só para o stream: UMA leitura de 2 em 2 s por processo, por muita gente que esteja a ouvir. */
+function recentIncoming(db: Db): Promise<LiveCall[]> {
+  const now = Date.now();
+  if (recent && now - recent.at < RECENT_TTL_MS) return recent.read;
+  const mine = { at: now, read: readIncoming(db, null) };
+  recent = mine;
+  mine.read.catch(() => { if (recent === mine) recent = null; });
+  return mine.read;
+}
+/** As que interessam a quem está nestes números, para o stream. */
+export async function streamCallsFor(db: Db, targets: readonly string[]): Promise<LiveCall[]> {
+  if (!targets.length) return [];
+  return (await recentIncoming(db)).filter((c) => targets.includes(c.target) && c.expiresAt > Date.now());
+}
+/**
+ * As mesmas, lidas agora da BD. Para as perguntas que o sinal do stream provoca:
+ * podem cair noutra instância, cuja leitura guardada ainda não viu a chamada
+ * começar (ou acabar).
+ */
 export async function liveCallsFor(db: Db, targets: readonly string[]): Promise<LiveCall[]> {
   if (!targets.length) return [];
-  const now = Date.now();
-  return (await recentIncoming(db)).filter((c) => targets.includes(c.target) && c.expiresAt > now);
+  return (await readIncoming(db, [...targets])).filter((c) => c.expiresAt > Date.now());
 }
 
 export async function centralDb(): Promise<Db> {

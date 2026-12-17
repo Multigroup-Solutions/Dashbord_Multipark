@@ -5241,7 +5241,7 @@ export const kbSyncState = mysqlTable("kb_sync_state", {
 // ─── Central Vodafone: "Integração CRM" do portal One Net (0955) ─────────────
 // O acesso do portal (linha única, só o hash) e cada pedido recebido, tal como
 // chegou e sem credenciais (server/centralOneNet.ts). `interpretedAt` (0960):
-// NULL = por interpretar (server/centralInterpret.ts).
+// NULL = por interpretar (server/centralOneNetCalls.ts).
 export const centralOnenetConfig = mysqlTable("central_onenet_config", {
 	id: tinyint().primaryKey(),
 	username: varchar({ length: 60 }).notNull(),
