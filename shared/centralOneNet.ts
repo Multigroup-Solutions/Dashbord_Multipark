@@ -1,11 +1,12 @@
 /**
- * Central Vodafone — "Integração CRM" do portal One Net, fase 1 (observação).
+ * Central Vodafone — "Integração CRM" do portal One Net: receber os avisos.
  *
  * O portal (Gestão de chamadas → Integração CRM) manda avisos das chamadas de
  * todos os números da empresa para um endereço nosso, por HTTP GET e com
  * utilizador e palavra-passe. A Vodafone não disse que dados vêm, nem com que
  * nomes, nem se acrescenta algo ao caminho. Por isso aqui só há regras para
- * RECEBER E MOSTRAR o que chega tal como chega: nada é interpretado.
+ * RECEBER E MOSTRAR o que chega tal como chega; as que fazem dos avisos
+ * chamadas estão em shared/centralPhoneCalls.ts.
  * Regras PURAS; o recetor está em server/centralOneNet.ts.
  */
 

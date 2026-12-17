@@ -167,7 +167,7 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
   { id: "meu-email", label: "O meu email", path: "/comunicacao/meu-email", modules: ["ficha"], keywords: ["meu email", "gmail", "email"], kind: "page" },
   { id: "drive", label: "Drive (Google)", path: "/drive", modules: ["ficha"], keywords: ["drive", "google drive", "ficheiros", "pastas"], kind: "page" },
   { id: "calendario", label: "Calendário", path: "/calendario", modules: ["ficha"], keywords: ["calendário", "calendario", "agenda", "google calendar", "eventos", "reuniões", "meet"], kind: "page" },
-  { id: "central", label: "Central (chamadas)", path: "/central", modules: ["central"], keywords: ["central", "chamadas", "vodafone", "consola", "telefone", "as minhas chamadas"], kind: "page" },
+  { id: "central", label: "Central (chamadas)", path: "/central", modules: ["central"], keywords: ["central", "chamadas", "vodafone", "consola", "telefone", "as minhas chamadas", "perdidas"], kind: "page" },
   { id: "rh", label: "Recursos Humanos", path: "/rh", modules: ["rh", "ficha"], keywords: ["rh", "ficha", "recursos humanos", "ponto", "documentos"], kind: "page" },
   { id: "leads", label: "Leads de Extras", path: "/extras-leads", modules: ["leads_extras"], keywords: ["leads", "candidaturas", "recrutamento"], kind: "page" },
   { id: "formacao", label: "Formação", path: "/formacao", modules: ["formacao"], keywords: ["formacao", "manuais", "quiz", "tutor"], kind: "page" },

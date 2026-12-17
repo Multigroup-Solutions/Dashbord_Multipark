@@ -1,10 +1,11 @@
 /**
- * Central Vodafone — recetor da "Integração CRM" do portal One Net, fase 1
- * (observação). O portal manda avisos das chamadas de todos os números da
- * empresa; não se sabe com que campos, por isso aqui só se autentica, guarda o
- * que chega tal como chega e mostra ao super admin (Integrações → Central
- * Vodafone). Não interpreta nada, não escreve em `central_calls` e não mexe no
- * toque. Regras puras em shared/centralOneNet.ts.
+ * Central Vodafone — recetor da "Integração CRM" do portal One Net. O portal
+ * manda avisos das chamadas de todos os números da empresa. Aqui só se
+ * autentica, guarda o que chega tal como chega e mostra ao super admin
+ * (Integrações → Central Vodafone). Quem lê os avisos e faz deles chamadas é
+ * server/centralOneNetCalls.ts, depois da resposta e só com o interruptor
+ * CENTRAL_ONENET_CALLS ligado: nunca atrasa nem muda o que se responde. Não
+ * escreve em `central_calls`. Regras puras em shared/centralOneNet.ts.
  *
  *  - HTTP Basic com um único acesso gerado por nós (só o hash fica guardado).
  *  - GET, HEAD e POST, na base e em qualquer subcaminho. Outros métodos: 405.
@@ -39,6 +40,8 @@ import {
   attemptName, attemptPath, buildParams, decodeBytes, describeAttempt, eventPath, makeHider, parseBasicAuth, parseBody, parsePairs, rawQueryOf, unusualHeaders,
   type OneNetKind, type OneNetPair, type OneNetParams,
 } from "../shared/centralOneNet";
+import { CENTRAL_CALLS_FLAG } from "../shared/centralPhoneCalls";
+import { interpretNotice } from "./centralOneNetCalls";
 
 const CACHE_MS = CENTRAL_ONENET_CACHE_S * 1000;
 /** Depois de uma leitura falhada só se volta a tentar a BD passado isto. */
@@ -121,7 +124,7 @@ function credentialOk(given: { username: string; password: string } | null, cfg:
 
 // ─── Interruptor e acesso, em memória ───────────────────────────────────────
 
-interface State { enabled: boolean; config: Config | null; credentialAt: string | null }
+interface State { enabled: boolean; callsEnabled: boolean; config: Config | null; credentialAt: string | null }
 interface Db { execute(q: ReturnType<typeof sql>): Promise<unknown> }
 let stateCache: Promise<State> | null = null;
 let stateUntil = 0;
@@ -129,16 +132,20 @@ let stateUntil = 0;
 let lastState: { at: number; value: State } | null = null;
 
 /**
- * Interruptor e acesso, lidos da BD numa só consulta e sem a cache geral de
+ * Interruptores (receber e interpretar) e acesso, lidos da BD numa só consulta e sem a cache geral de
  * 30 s (o `loadFeatureFlagOverrides` não serve: passa pelo getDb()).
  */
 async function readState(db: Db): Promise<State> {
   const r = rowsOf(await db.execute(sql`SELECT (SELECT \`value\` FROM app_settings WHERE settingKey = ${flagSettingKey(CENTRAL_ONENET_FLAG)} LIMIT 1) AS flag,
+        (SELECT \`value\` FROM app_settings WHERE settingKey = ${flagSettingKey(CENTRAL_CALLS_FLAG)} LIMIT 1) AS callsFlag,
         c.username, c.secretHash, c.updatedAt FROM (SELECT 1 AS one) o LEFT JOIN central_onenet_config c ON c.id = 1`))[0];
-  const saved = parseJsonValue(r?.flag);
-  const overrides = new Map(typeof saved === "boolean" ? [[CENTRAL_ONENET_FLAG, saved]] : []);
+  const on = (name: string, value: unknown) => {
+    const saved = parseJsonValue(value);
+    return isFeatureEnabled(name, { defaultEnabled: automationFlagDefault(name), overrides: new Map(typeof saved === "boolean" ? [[name, saved]] : []) });
+  };
   return {
-    enabled: isFeatureEnabled(CENTRAL_ONENET_FLAG, { defaultEnabled: automationFlagDefault(CENTRAL_ONENET_FLAG), overrides }),
+    enabled: on(CENTRAL_ONENET_FLAG, r?.flag),
+    callsEnabled: on(CENTRAL_CALLS_FLAG, r?.callsFlag),
     config: r?.username ? { username: String(r.username), secretHash: String(r.secretHash) } : null,
     credentialAt: isoMs(r?.updatedAt),
   };
@@ -224,22 +231,26 @@ interface Row { kind: OneNetKind; method: string; path: string; params: OneNetPa
 const lostNote = (n: number) => `antes deste, ${n === 1 ? "1 aviso foi respondido" : `${n} avisos foram respondidos`} com erro neste servidor`;
 const unsureNote = (n: number) => `antes deste, ${n === 1 ? "1 pedido com palavra-passe foi respondido" : `${n} pedidos com palavra-passe foram respondidos`} com 503 sem se saber se ela estava certa`;
 
-async function insertRow(row: Row, ms: number): Promise<void> {
+/** Guarda a linha e devolve o que é preciso para a interpretar (null se a BD não disser o id: fica para o varrimento). */
+async function insertRow(row: Row, ms: number): Promise<{ id: number; at: string; paramsJson: string | null } | null> {
   const before = { lost, unsure };
   lost = 0; unsure = 0; // ficam anotados nesta linha; se ela falhar, voltam à conta
   const note = [before.lost ? lostNote(before.lost) : null, before.unsure ? unsureNote(before.unsure) : null].reduce<string | null>((n, x) => (x ? (n ? `${n}; ${x}` : x) : n), row.note?.slice(0, 280) ?? null);
   const at = utcMs(Date.now());
+  const paramsJson = row.params ? JSON.stringify(row.params) : null;
   let late = false;
   const once = async () => receiverDb().execute(sql`INSERT INTO central_onenet_events (at, kind, method, path, paramsJson, client, status, note)
-        VALUES (${at}, ${row.kind}, ${row.method.slice(0, 8)}, ${row.path}, ${row.params ? JSON.stringify(row.params) : null},
+        VALUES (${at}, ${row.kind}, ${row.method.slice(0, 8)}, ${row.path}, ${paramsJson},
                 ${row.client}, ${row.status}, ${note})`);
   try {
-    await within(once().catch(async (e) => {
+    const res: any = await within(once().catch(async (e) => {
       if (!NOT_SENT.has(errCode(e))) throw e;
       await pause();
       if (late) throw e; // já se respondeu 503: guardar agora só criava um repetido
       return once();
     }), ms, "INSERT_TIMEOUT");
+    const id = Number((Array.isArray(res) ? res[0] : res)?.insertId);
+    return id > 0 ? { id, at, paramsJson } : null;
   } catch (e) {
     late = true;
     lost += before.lost; unsure += before.unsure;
@@ -353,6 +364,8 @@ async function handle(req: Request, res: Response): Promise<unknown> {
     return tooMany(res, ONENET_RATE_WINDOW_MS / 1000);
   }
 
+  let saved: Awaited<ReturnType<typeof insertRow>>;
+  let empty: boolean;
   try {
     const hide = hiderFor(req.headers.authorization);
     const query: OneNetPair[] = parsePairs(rawQueryOf(req.url));
@@ -360,10 +373,10 @@ async function handle(req: Request, res: Response): Promise<unknown> {
     const body = await readBody(req, res, BODY_TIMEOUT_MS);
     // (esconde já no texto inteiro: um corte a meio da palavra-passe deixava um pedaço dela)
     const bodyPairs = parseBody(hide(body.text), String(req.headers["content-type"] ?? ""));
-    const empty = !query.length && !bodyPairs.length && !body.note;
+    empty = !query.length && !bodyPairs.length && !body.note;
     const path = eventPath(req.path, hide);
     const extra = [path === "/" ? null : "caminho a mais", headers.length ? "cabeçalhos fora do habitual" : null].filter(Boolean).join(" e ");
-    await insertRow({
+    saved = await insertRow({
       kind: empty ? "teste" : "evento", method: req.method, path,
       params: empty && !headers.length ? null : buildParams({ query, headers, body: bodyPairs }, hide), client: clientOf(req, hide), status: 200,
       note: empty ? `teste/sem dados${extra ? ` (mas com ${extra})` : ""}` : body.note,
@@ -373,7 +386,13 @@ async function handle(req: Request, res: Response): Promise<unknown> {
     console.warn("[central-onenet] aviso por guardar, respondido 503:", errCode(e));
     return text(res, 503, "Não foi possível guardar.");
   }
+  if (state.callsEnabled && saved && !empty) interpretLater(saved);
   return text(res, 200, "OK");
+}
+
+/** Põe a interpretação a andar sem esperar por ela: falhe o que falhar, o portal recebe o mesmo 200. */
+function interpretLater(notice: { id: number; at: string; paramsJson: string | null }): void {
+  try { waitUntil(interpretNotice(receiverDb(), notice)); } catch (e) { console.warn("[central-onenet] aviso por interpretar:", errCode(e)); }
 }
 
 /** Monta-se em CENTRAL_ONENET_BASE_PATH e ANTES do express.json global (lê o corpo como veio, até 64 KB). */
@@ -414,7 +433,7 @@ export async function oneNetView() {
         (SELECT MAX(at) FROM central_onenet_events WHERE kind = 'teste') AS lastTestAt`))[0];
   const rows = rowsOf(await db.execute(sql`SELECT id, at, kind, method, path, paramsJson, client, status, note FROM central_onenet_events ORDER BY id DESC LIMIT 50`));
   return {
-    enabled: state.enabled, hasCredential: !!state.config, username: state.config?.username ?? CENTRAL_ONENET_DEFAULT_USERNAME, credentialAt: state.credentialAt,
+    enabled: state.enabled, callsEnabled: state.callsEnabled, hasCredential: !!state.config, username: state.config?.username ?? CENTRAL_ONENET_DEFAULT_USERNAME, credentialAt: state.credentialAt,
     basePath: CENTRAL_ONENET_BASE_PATH, cacheSeconds: CENTRAL_ONENET_CACHE_S, staleMinutes: CENTRAL_ONENET_STALE_MIN,
     /** Avisos respondidos com erro por ESTE servidor e ainda por anotar numa linha. */
     lostHere: lost,

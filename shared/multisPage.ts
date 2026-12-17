@@ -34,6 +34,10 @@ export type GoogleReviewsTab = (typeof GOOGLE_REVIEWS_TABS)[number];
 export const TRAINING_TABS = ["mine", "videos", "manuals", "faqs", "quiz", "career", "paths", "dashboard"] as const;
 export type TrainingTab = (typeof TRAINING_TABS)[number];
 
+/** Central (/central), com o registo de chamadas ligado. */
+export const CENTRAL_TABS = ["chamadas", "perdidas", "historico"] as const;
+export type CentralTab = (typeof CENTRAL_TABS)[number];
+
 /** Separadores aceites por página (caminho exato, sem "?…" nem "/" no fim). */
 export const MULTIS_PAGE_TABS: Readonly<Record<string, readonly string[]>> = {
   "/operacional": OPERATIONAL_TABS,
@@ -45,6 +49,7 @@ export const MULTIS_PAGE_TABS: Readonly<Record<string, readonly string[]>> = {
   "/pessoas/condutores-agentes": CONDUTORES_TABS,
   "/criticas": GOOGLE_REVIEWS_TABS,
   "/formacao": TRAINING_TABS,
+  "/central": CENTRAL_TABS,
 };
 
 /** Tipos de registo que o Multis pode saber que estão abertos. */

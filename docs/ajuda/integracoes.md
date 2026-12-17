@@ -34,13 +34,13 @@ Página **Integrações** (menu Sistema): um cartão por ligação externa — G
 ## Central Vodafone (só o super admin)
 - **A ligação antiga da consola foi retirada em dezembro de 2026.** A consola One Net falava com a dashboard como se ela fosse um Sugar CRM. Em certas alturas fazia centenas de pesquisas em poucos segundos, e isso esgotava a base de dados e parava a aplicação toda. Saíram também os acessos por pessoa, o **tocar no dashboard** e o teste do **Xsi**.
 - **Se uma consola ainda tiver o CRM ligado**: abre as definições de CRM na consola e desliga **Ativar CRM**. Enquanto não o fizeres, ela recebe "esta ligação foi retirada" e não identifica quem liga. As chamadas na consola funcionam na mesma.
-- **As chamadas já registadas ficam**: continuam em Comunicação → Central e no **Desempenho** dos dias em que foram feitas. As novas, por agora, não entram em nenhum dos dois.
+- **As chamadas já registadas ficam**: continuam em Comunicação → Central e no **Desempenho** dos dias em que foram feitas. As novas vêm dos avisos do portal One Net (a seguir): aparecem em Comunicação → Central se ligares o registo de chamadas, e não contam no Desempenho.
 - **Botões "Ligar" da dashboard**: abrem um link `tel:`, que o Windows entrega ao programa escolhido para "TEL" (por exemplo, a Ligação ao Telemóvel). Para ligar pela consola, escolhe a Attendant Console em Definições → Aplicações → Aplicações predefinidas → "TEL". A consola **não pode estar a correr como administrador** (Propriedades do atalho → Compatibilidade): se estiver, cada clique abre uma consola nova, pede o login e não liga.
   - O número vai como a central o marca: os de Portugal **sem o +351** (só os 9 dígitos) e os de fora com **00** (ex.: 0034…). Com o "+351" a consola não fazia a chamada.
 
 ### Eventos de todas as chamadas (Integração CRM do portal One Net)
 
-O portal One Net da Vodafone consegue avisar a dashboard das chamadas de **todos os números** da empresa. A Vodafone não disse que dados manda. Por isso, por agora, a dashboard **só guarda e mostra** o que chega. Só o super admin vê e configura, no mesmo cartão (Integrações → Central Vodafone → **Eventos de todas as chamadas**).
+O portal One Net da Vodafone consegue avisar a dashboard das chamadas de **todos os números** da empresa. A dashboard guarda e mostra aqui o que chega, tal como chega; com o **registo de chamadas** ligado, faz também a lista de chamadas e a das perdidas (a seguir). Só o super admin vê e configura, no mesmo cartão (Integrações → Central Vodafone → **Eventos de todas as chamadas**).
 
 Para **ligar**, por esta ordem:
 1. Liga o interruptor **Central Vodafone: receber os eventos do portal One Net** (Definições → Automações; vem desligado).
@@ -48,6 +48,7 @@ Para **ligar**, por esta ordem:
 3. Entra no portal One Net:
    - **Para o 1.º teste, um só número** (aconselhado): Números da empresa (ou Números de utilizadores) → o número → **Integração CRM**.
    - **Para todos os números**: **Gestão de chamadas → Integração CRM**.
+   - No mesmo sítio, marca **Eventos avançados de tratamento de chamadas**. Sem isso a Vodafone só avisa que a chamada começou: não se sabe se foi atendida, quanto durou nem se foi perdida.
 4. Copia do cartão para o portal: o endereço para **IP de destino** (vai completo, com https e a porta), o **Nome de utilizador** e a **Palavra-passe**.
 5. Carrega em **Teste de ligação** e guarda no portal, se ele o pedir. Se o teste cá chegar, aparece na lista do cartão.
 6. Faz uma chamada para esse número e vê no cartão o que chegou.
@@ -61,6 +62,18 @@ No cartão vês:
 
 **Avisos perdidos ou repetidos**: se a dashboard não conseguir guardar um aviso, ou se chegarem demasiados de uma vez, responde com erro. Quantos foram fica escrito na nota do pedido seguinte que se guardar ("antes deste, 3 avisos foram respondidos com erro neste servidor"). Se a base de dados nem deixar confirmar a palavra-passe, esses pedidos contam-se à parte ("sem se saber se ela estava certa"): podem ser avisos da Vodafone ou de um estranho. Não se contam os que chegam sem palavra-passe, com a errada ou com o interruptor desligado. A conta é feita por cada servidor e perde-se se ele reiniciar antes disso, por isso pode faltar algum. Em casos raros um aviso respondido com erro ficou mesmo guardado: se o portal o mandar outra vez, aparece duas vezes.
 
-**Os telefones ficam guardados**: cada aviso guarda os números que a Vodafone mandar. Por agora não há prazo definido para os apagar.
+**Os telefones ficam guardados**: cada aviso guarda os números que a Vodafone mandar, e o registo de chamadas também. Por agora não há prazo definido para os apagar.
 
-**O que ainda não faz**: não interpreta os avisos, não os põe na lista de chamadas nem na página Central, não contam no Desempenho e não fazem tocar o dashboard. Isso só se faz depois de se ver o que a Vodafone manda.
+### Registo de chamadas, perdidas e aviso no ecrã
+
+Dois interruptores em Definições → Automações, os dois **desligados por omissão**. Precisam dos eventos do portal (acima) a chegar.
+- **Central Vodafone: registo de chamadas e perdidas**: faz dos avisos uma lista de chamadas e uma de perdidas, em Comunicação → Central. Ao ligar, lê também os avisos que já estavam guardados.
+- **Central Vodafone: aviso no ecrã quando toca**: mostra quem está a ligar, sem som. Só funciona com o primeiro ligado.
+
+**Números da central e quem os atende** (no mesmo cartão):
+- Os números aparecem sozinhos quando chega o primeiro aviso de cada um, com o registo ligado.
+- Dá um **nome** a cada um (ex.: Receção) e **acrescenta as pessoas** que o atendem; um número pode ter várias. Só aparecem para escolher as contas ativas com acesso à Central.
+- É isto que mostra a cada pessoa as chamadas e o aviso no ecrã. Carregar no **x** tira a pessoa do número; ela deixa de ver as chamadas dele.
+- Se o mesmo telefone aparecer com outro número (ex.: 510 e 1510), são duas linhas: põe as pessoas em cada uma.
+
+**O que não faz**: estas chamadas não contam no Desempenho nem nos tempos de entrega. Um tipo de aviso que a dashboard não conheça fica guardado e não muda nada na chamada. Se a dashboard não conseguir tratar um aviso, tenta outra vez mais tarde, com o aviso seguinte ou quando alguém abrir a página Central.

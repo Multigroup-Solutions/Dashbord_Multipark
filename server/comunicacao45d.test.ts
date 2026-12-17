@@ -36,11 +36,13 @@ describe("Central: quem vê o quê", () => {
     for (const r of ["team_leader", "supervisor", "frontoffice", "backoffice"] as const) expect(grantFor(r as any, "central").access).toBe("own");
     for (const r of ["admin", "super_admin"] as const) expect(grantFor(r as any, "central").access).toBe("national");
     for (const r of ["user", "extra", "condutor"] as const) expect(can(r, "central", "view")).toBe(false);
-    expect(ROLES.filter((r) => can(r, "central", "edit"))).toEqual([]);
+    // editar = marcar uma perdida como tratada (fase 2 da central); nada mais
+    expect(ROLES.filter((r) => can(r, "central", "edit"))).toEqual(["team_leader", "supervisor", "frontoffice", "backoffice", "admin", "super_admin"]);
+    expect(ROLES.filter((r) => can(r, "central", "export") || can(r, "central", "manage"))).toEqual([]);
   });
   it("o servidor filtra pela própria pessoa quando o alcance não é nacional; só lê", () => {
     const r = src("server/centralRouter.ts");
-    const body = r.slice(r.indexOf("myCalls: protectedProcedure"), r.indexOf("onenetStatus: superOnly"));
+    const body = r.slice(r.indexOf("myCalls: protectedProcedure"), r.indexOf("setup: protectedProcedure"));
     expect(body).toContain('const seesAll = requireAccess(ctx.user, "central", "view", { allowOwn: true }) === "national";');
     expect(body).toContain("const who = seesAll ? (input.userId ?? null) : ctx.user.id;");
     expect(body).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/);

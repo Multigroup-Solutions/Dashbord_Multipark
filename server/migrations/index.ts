@@ -212,6 +212,8 @@ export const SCHEMA_MIGRATIONS: ReadonlyArray<readonly [string, () => Promise<Sc
   ["0950", () => import("./migration_0950").then((m) => step(m.MIGRATION_0950_STATEMENTS, m.IDEMPOTENT_ERROR_CODES_0950))],
   // Central Vodafone: acesso e eventos da "Integração CRM" do portal One Net (fase 1, observação).
   ["0955", () => import("./migration_0955").then((m) => step(m.MIGRATION_0955_STATEMENTS, m.IDEMPOTENT_ERROR_CODES_0955))],
+  // Central Vodafone, fase 2: chamadas lidas desses avisos, números da central e quem os atende.
+  ["0960", () => import("./migration_0960").then((m) => step(m.MIGRATION_0960_STATEMENTS, m.IDEMPOTENT_ERROR_CODES_0960))],
 ];
 
 export const SCHEMA_MIGRATION_IDS: readonly string[] = SCHEMA_MIGRATIONS.map(([id]) => id);

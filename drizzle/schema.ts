@@ -5240,7 +5240,8 @@ export const kbSyncState = mysqlTable("kb_sync_state", {
 
 // ─── Central Vodafone: "Integração CRM" do portal One Net (0955) ─────────────
 // O acesso do portal (linha única, só o hash) e cada pedido recebido, tal como
-// chegou e sem credenciais. Nada é interpretado (server/centralOneNet.ts).
+// chegou e sem credenciais (server/centralOneNet.ts). `interpretedAt` (0960):
+// NULL = por interpretar (server/centralInterpret.ts).
 export const centralOnenetConfig = mysqlTable("central_onenet_config", {
 	id: tinyint().primaryKey(),
 	username: varchar({ length: 60 }).notNull(),
@@ -5261,8 +5262,60 @@ export const centralOnenetEvents = mysqlTable("central_onenet_events", {
 	client: varchar({ length: 320 }),
 	status: smallint().notNull(),
 	note: varchar({ length: 500 }),
+	interpretedAt: datetime({ mode: 'string' }),
 },
 (table) => [
 	index("idx_central_onenet_events_at").on(table.at),
 	index("idx_central_onenet_events_kind").on(table.kind, table.at),
+	index("idx_central_onenet_events_pending").on(table.interpretedAt, table.kind, table.id),
+]);
+
+// ─── Central Vodafone, fase 2 (0960) ─────────────────────────────────────────
+// Uma linha por chamada e número da central, lida dos avisos. `sessionId` e
+// `target` são utf8mb4_bin na BD (ver a migração).
+export const centralOnenetCalls = mysqlTable("central_onenet_calls", {
+	id: bigint({ mode: "number" }).autoincrement().primaryKey(),
+	sessionId: varchar({ length: 128 }).notNull(),
+	target: varchar({ length: 64 }).notNull(), // o nosso número (extensão tal como vem; número comprido em +E.164)
+	remoteRaw: varchar({ length: 64 }), // o outro número tal como veio
+	remoteE164: varchar({ length: 20 }),
+	internal: tinyint().default(0).notNull(),
+	direction: varchar({ length: 3 }), // in | out | NULL (ainda não se sabe)
+	originKey: varchar({ length: 48 }).notNull(), // de que aviso vieram o outro número e o sentido (ganha o menor)
+	startedAt: datetime({ mode: 'string', fsp: 3 }).notNull(),
+	connectedAt: datetime({ mode: 'string', fsp: 3 }),
+	endedAt: datetime({ mode: 'string', fsp: 3 }),
+	missedAt: datetime({ mode: 'string', fsp: 3 }), // aviso MissedCall: acabou sem ninguém atender
+	handledAt: datetime({ mode: 'string' }), // perdida marcada como tratada
+	handledByUserId: int(),
+},
+(table) => [
+	uniqueIndex("uq_central_onenet_calls").on(table.sessionId, table.target),
+	index("idx_central_onenet_calls_started").on(table.startedAt),
+	index("idx_central_onenet_calls_target").on(table.target, table.startedAt),
+	index("idx_central_onenet_calls_remote").on(table.remoteE164, table.startedAt),
+]);
+
+// Números da central (aparecem com a 1.ª chamada) e quem os atende; tirar uma
+// pessoa marca `removedAt`.
+export const centralNumbers = mysqlTable("central_numbers", {
+	target: varchar({ length: 64 }).primaryKey(),
+	name: varchar({ length: 80 }),
+	createdAt: datetime({ mode: 'string' }).notNull(),
+	updatedById: int(),
+	updatedAt: datetime({ mode: 'string' }),
+});
+
+export const centralNumberPeople = mysqlTable("central_number_people", {
+	id: int().autoincrement().primaryKey(),
+	target: varchar({ length: 64 }).notNull(),
+	userId: int().notNull(),
+	addedById: int(),
+	addedAt: datetime({ mode: 'string' }).notNull(),
+	removedById: int(),
+	removedAt: datetime({ mode: 'string' }),
+},
+(table) => [
+	uniqueIndex("uq_central_number_people").on(table.target, table.userId),
+	index("idx_central_number_people_user").on(table.userId, table.removedAt),
 ]);

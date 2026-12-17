@@ -2,24 +2,66 @@
 modulo: central
 grupo: Comunicação
 pagina: central
-titulo: Central (as minhas chamadas)
+separadores: chamadas=Chamadas, perdidas=Perdidas, historico=Histórico da consola
+titulo: Central (chamadas e perdidas)
 rotas: /central
-palavras: central, chamadas, as minhas chamadas, vodafone, consola, one net, recebidas, feitas, duração, telefone, quem ligou, ficha do colega, parar o toque, toque, deixou de tocar, chamadas novas não aparecem
+palavras: central, chamadas, as minhas chamadas, vodafone, consola, one net, recebidas, feitas, duração, telefone, quem ligou, ficha do colega, parar o toque, toque, deixou de tocar, chamadas novas não aparecem, perdidas, chamada perdida, ligar de volta, já tratei, devolver chamada, atendida noutro número, sem informação, número oculto, aviso no ecrã, quem está a ligar, número da central, 1410, 410
 ---
-# Central (as minhas chamadas)
+# Central (chamadas e perdidas)
 
-Menu **Comunicação → Central**. Mostra o **histórico** das chamadas que a **consola da Vodafone** (One Net Attendant Console) registou na dashboard, de outubro a dezembro de 2026.
+Menu **Comunicação → Central**. As chamadas dos telefones da empresa (central Vodafone One Net).
 
-**As chamadas novas ainda não aparecem aqui.** A ligação da consola à dashboard foi retirada em dezembro de 2026, porque sobrecarregava a aplicação. Por isso a dashboard também **deixou de tocar** e de mostrar quem está a ligar. Na consola, as chamadas funcionam na mesma.
+**O que vês depende de um interruptor** que o super admin liga em Definições → Automações (**Central Vodafone: registo de chamadas e perdidas**; vem desligado):
+- **Desligado**: a página é só o **histórico** da consola, sem separadores. As chamadas novas não aparecem.
+- **Ligado**: três separadores, **Chamadas**, **Perdidas** e **Histórico da consola**.
 
-**Quem vê o quê**
-- Cada pessoa vê **só as suas** chamadas (team leader, supervisor, front office e back office).
-- **Admin e super admin** veem **as de todos**, com o filtro **Pessoa**.
+**Desempenho e tempos de entrega**: estas chamadas novas **não contam** em nenhum dos dois. As do histórico contam no Desempenho dos dias em que foram feitas.
 
-**O que mostra**
-- **Tudo** ou só um mês (**Outubro**, **Novembro** ou **Dezembro** de 2026), e **Todas / Recebidas / Feitas**.
+## Quem vê o quê
+- **Chamadas e Perdidas**: cada pessoa (team leader, supervisor, front office e back office) vê as dos **números da central em que está**. Um número pode ter várias pessoas, e todas veem o mesmo.
+- **Histórico da consola**: cada pessoa vê só as suas.
+- **Admin e super admin** veem tudo.
+- Quem põe as pessoas nos números é o super admin, em Integrações → Central Vodafone. Sem número, os separadores Chamadas e Perdidas ficam vazios e a página diz porquê.
+- O **nome** de quem liga aparece a quem vê a chamada. O nome só abre a **ficha** a quem já tem acesso a ela (Clientes, RH ou Contactos, nas suas cidades).
+
+## Chamadas
+Só aparece com o registo ligado.
+- **Filtros**: **Hoje / 7 dias / 30 dias / Tudo**; todas, recebidas, feitas, atendidas, perdidas ou não atenderam; e, para quem vê mais do que um, o **número da central**.
+- **Cada chamada**: quando começou, recebida ou feita, com quem, o número (carrega para ligar), o estado, a duração e o número da central, com as pessoas desse número.
+- **Com quem**: colaborador, cliente ou contacto, encontrado pelo telefone. Se vários tiverem o mesmo número, diz quantos são e não escolhe nenhum. Um número interno mostra o nome que o super admin lhe deu. Cada pessoa tem mais do que um número interno, conforme o aparelho de onde liga: 1410 mostra o nome do 410, com o 1410 ao lado.
+- **Duração**: conta desde que foi atendida até acabar.
+- **Estados**:
+  - **A tocar** (ou **A chamar**, nas feitas) e **Em curso**.
+  - **Atendida**.
+  - **Perdida**: recebida e ninguém atendeu. Não se sabe se tocou até ao fim ou se alguém a rejeitou.
+  - **Atendida noutro número**: aqui ninguém atendeu, mas a mesma chamada foi atendida noutro número da central.
+  - **Não atenderam**: feita, e do outro lado ninguém atendeu.
+  - **Sem informação**: a Vodafone avisou que começou, mas não como acabou. Não quer dizer que foi perdida.
+- Mostra no máximo as 300 mais recentes. Com a página aberta, atualiza-se sozinha de 30 em 30 segundos.
+
+## Perdidas
+Só aparece com o registo ligado. São as chamadas **de fora** que ninguém atendeu nos últimos 30 dias, para alguém ligar de volta. O separador mostra quantos números faltam tratar.
+- Estão **juntas por número de telefone**: quantas vezes ligou, a hora da última e para que número da central.
+- **Ligar** abre o telefone do computador ou o marcador do telemóvel.
+- **Já tratei** tira esse número da lista. **Desfazer** volta a pô-lo: logo no aviso que aparece, ou mais tarde em **Já tratadas**, que diz quem tratou e quando. Se a pessoa voltar a ligar e ninguém atender, aparece outra vez.
+- **Saem sozinhas** quando, depois da perdida, alguém liga para esse número pela central (mesmo que a pessoa não atenda), ou quando ela volta a ligar e é atendida, em qualquer número da central. Uma chamada feita de outro telefone, ou pelo WhatsApp, não conta: aí carrega em **Já tratei**.
+- **Número oculto**: não dá para ligar de volta nem para saber se são a mesma pessoa. Ficam todas juntas numa linha e só saem com **Já tratei**.
+- As chamadas **internas** perdidas não entram aqui; estão em Chamadas.
+
+## Histórico da consola
+As chamadas que a **consola da Vodafone** (One Net Attendant Console) registou na dashboard, de outubro a dezembro de 2026. A ligação da consola foi retirada em dezembro de 2026, porque sobrecarregava a aplicação; a consola continua a funcionar.
+- **Tudo** ou só um mês (**Outubro**, **Novembro** ou **Dezembro** de 2026), e **Todas / Recebidas / Feitas**. Admin e super admin têm também o filtro **Pessoa**.
 - No topo: quantas **recebidas**, quantas **feitas** e o **tempo** total.
 - Cada chamada: quando, recebida ou feita, **com quem** (Cliente, Equipa, Contacto ou Interna, com ligação para a ficha — Equipa abre a ficha RH dessa pessoa), o **número** (carrega para ligar) e a **duração**. A consola só mandava minutos: uma chamada curta aparece como "menos de 1 min".
 - As **não atendidas** não aparecem: a consola não as enviava.
 - A lista mostra no máximo as 500 mais recentes de cada vez; os totais contam todas.
 - Admin e super admin: na coluna **Quem**, carrega no nome de quem atendeu ou fez a chamada para abrires **a ficha RH dessa pessoa** (a ficha ativa; também com contas extra). Se a conta não tiver ficha ligada, abre a conta em RH → Utilizadores.
+
+## Aviso no ecrã quando o telefone toca
+Tem um interruptor próprio (**Central Vodafone: aviso no ecrã quando toca**; vem desligado) e só funciona com o registo de chamadas ligado.
+- Aparece em **qualquer página** da dashboard, a quem está no número que está a tocar. Admin e super admin só o veem nos números em que estiverem.
+- **Não faz som**: o telefone já toca. Também não atende a chamada; atende no telefone.
+- Mostra o **nome**, o número e **Abrir ficha**. Quem tem acesso às Reservas vê ainda a **reserva** atual ou a próxima desse telefone, nas suas cidades. Se a Multipark demorar ou falhar, o aviso aparece na mesma, só com o nome.
+- Chega **alguns segundos depois** de o telefone começar a tocar, porque a Vodafone demora a avisar.
+- **Desaparece** quando a chamada acaba, uns segundos depois de ser atendida, no **x**, e sempre ao fim de um minuto e meio.
+- Só funciona com a dashboard aberta e à vista. Depois de o super admin ligar o interruptor ou te pôr num número, **recarrega a página** para começares a ver.
