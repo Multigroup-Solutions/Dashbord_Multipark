@@ -120,6 +120,7 @@ import { useMultisState } from "@/components/assistant/multisStore";
 import { MULTIS_PANEL_WIDTH_PX } from "@shared/assistant";
 import { GlobalSearch, GlobalSearchButton } from "@/components/GlobalSearch";
 import { WhatsAppCallManager } from "@/components/whatsapp/WhatsAppCallManager";
+import { CentralCallAlert } from "@/components/central/CentralCallAlert";
 import { useMenuFlags, type MenuFlag } from "@/lib/menuFlags";
 import { GoogleOnlineSync } from "@/components/google/GoogleOnlineSync";
 import { can, roleRank, seesBeyondOwn, type AccessOverrides, type ModuleId } from "@shared/access";
@@ -500,6 +501,12 @@ function DashboardLayoutContent({
   // Interruptor WHATSAPP_CALLS (desligado por omissão): sem ele não há polling de chamadas.
   const callsFlag = trpc.whatsapp.calls.enabled.useQuery(undefined, {
     enabled: !!user && can(user as any, "whatsapp", "edit"),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  // Aviso da central no ecrã: uma pergunta de 5 em 5 min no máximo; sem número ou com o interruptor desligado não há mais nada.
+  const centralSetup = trpc.central.setup.useQuery(undefined, {
+    enabled: !!user && can(user as any, "central"),
     staleTime: 5 * 60_000,
     retry: false,
   });
@@ -1126,6 +1133,8 @@ function DashboardLayoutContent({
         <GoogleOnlineSync enabled={!!user} />
         {/* Chamadas de voz do WhatsApp: toque + chamada em curso em qualquer página */}
         <WhatsAppCallManager enabled={!!user && can(user as any, "whatsapp", "edit") && !!callsFlag.data?.enabled} userId={user?.id ?? null} />
+        {/* Central Vodafone: quem está a ligar, sem som (só para quem tem um número e com o interruptor ligado) */}
+        {centralSetup.data?.popup && <CentralCallAlert />}
       </SidebarInset>
     </>
   );

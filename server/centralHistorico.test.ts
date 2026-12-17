@@ -61,7 +61,7 @@ describe("o endereço antigo da central", () => {
 describe("o código antigo saiu", () => {
   it("sem ficheiros, sem interruptores e sem nada a escrever nas tabelas antigas", () => {
     for (const f of ["server/centralSugar.ts", "server/centralRing.ts", "server/centralXsi.ts", "client/src/components/CentralRingManager.tsx", "client/src/components/central/CentralXsiSection.tsx"]) expect(existsSync(f), f).toBe(false);
-    expect(AUTOMATION_FLAGS.filter((f) => f.name.startsWith("CENTRAL_")).map((f) => f.name)).toEqual(["CENTRAL_ONENET"]);
+    expect(AUTOMATION_FLAGS.filter((f) => f.name.startsWith("CENTRAL_")).map((f) => f.name)).toEqual(["CENTRAL_ONENET", "CENTRAL_ONENET_CALLS", "CENTRAL_ONENET_POPUP"]);
     const code = ["server", "shared", "client/src"].flatMap(tree).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$|\.generated\.ts$/.test(f));
     for (const f of code) {
       const s = src(f);

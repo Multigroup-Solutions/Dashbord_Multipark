@@ -251,10 +251,12 @@ const MATRIX_SPEC: Record<ModuleId, Row> = {
     ...same("national:ve", ...NAT_OPS), ...same("national:vem", ...TOP),
   },
   // Lote 45 (Jorge, 7 out 2026): "cada um vê as SUAS chamadas (nós vemos todas)".
-  // As chamadas são as que a consola de cada pessoa registou até dez 2026 (central_calls.userId).
+  // Histórico: as que a consola de cada pessoa registou até dez 2026 (central_calls.userId).
+  // Novas (avisos do portal One Net): "own" = as dos números da central em que a pessoa está.
+  // Editar = marcar uma perdida como tratada, só nos números que vê.
   central: {
-    ...same("own:v", "team_leader", "supervisor", ...NAT_OPS),
-    ...same("national:v", ...TOP),
+    ...same("own:ve", "team_leader", "supervisor", ...NAT_OPS),
+    ...same("national:ve", ...TOP),
   },
   // D19 (Jorge, 3 out 2026): condutores e extras não veem reclamações — nem
   // as em que estão envolvidos (notas internas e contactos do cliente). Só a

@@ -18,6 +18,7 @@ import { createCentralOneNetRouter } from "../centralOneNet";
 import { CENTRAL_ONENET_BASE_PATH } from "../../shared/centralOneNet";
 import { createWhatsappWebhookRouter } from "../whatsappWebhook";
 import { registerWhatsappCallStreamRoute } from "../whatsappCallStream";
+import { registerCentralCallStreamRoute } from "../centralCallStream";
 import { createMultiparkWebhookRouter } from "../multiparkWebhook";
 import { seedProjectHierarchy } from "../db";
 import multer from "multer";
@@ -83,6 +84,7 @@ async function startServer() {
   app.use("/api/v1", createMcpApiRouter());
   // Toque das chamadas do WhatsApp por SSE (paridade com o api-entry.ts).
   registerWhatsappCallStreamRoute(app);
+  registerCentralCallStreamRoute(app);
 
   // File upload endpoint (multer)
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 16 * 1024 * 1024 } });

@@ -31,7 +31,8 @@ export const MAX_RESULT_BYTES = 4_000_000;
 /**
  * Leituras que nunca saem por aqui, mesmo sendo queries: as chaves de API
  * (gerir chaves por uma chave não faz sentido), tudo o que trate de tokens e os
- * eventos do portal One Net (telefones de toda a empresa, por interpretar).
+ * eventos do portal One Net e os números da central (configuração e telefones
+ * de toda a empresa, tal como chegam).
  */
 const DENY: RegExp[] = [/^apiKeys\./, /token/i, /^cashCheck\.confirmFileUrl$/, /^central\.onenet/];
 

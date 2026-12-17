@@ -390,7 +390,7 @@ describe("separadores do cabeçalho = os do código", () => {
   const withTabs = treePages(tree).filter((p) => p.tabs.length);
 
   it("as listas do servidor batem com os TabsTrigger das páginas", () => {
-    const pages: Record<string, string> = { "/extras-dia": "ExtrasDiaPage.tsx", "/avaliacao": "AvaliacaoPage.tsx", "/despesas": "ExpensesPage.tsx", "/parcerias": "PartnershipsPage.tsx", "/pessoas/condutores-agentes": "CondutoresAgentesPage.tsx", "/formacao": "TrainingPage.tsx", "/criticas": "GoogleReviewsPage.tsx", "/caixa": "CaixaPage.tsx", "/operacional": "OperationalPage.tsx" };
+    const pages: Record<string, string> = { "/extras-dia": "ExtrasDiaPage.tsx", "/avaliacao": "AvaliacaoPage.tsx", "/despesas": "ExpensesPage.tsx", "/parcerias": "PartnershipsPage.tsx", "/pessoas/condutores-agentes": "CondutoresAgentesPage.tsx", "/formacao": "TrainingPage.tsx", "/criticas": "GoogleReviewsPage.tsx", "/caixa": "CaixaPage.tsx", "/operacional": "OperationalPage.tsx", "/central": "CentralPage.tsx" };
     for (const [route, file] of Object.entries(pages)) {
       const inPage = [...src(`client/src/pages/${file}`).matchAll(/TabsTrigger value="([a-z0-9_-]+)"/g)].map((m) => m[1]);
       expect(new Set(inPage), route).toEqual(new Set(MULTIS_PAGE_TABS[route]));

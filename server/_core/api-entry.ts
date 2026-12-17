@@ -15,6 +15,7 @@ import { createCentralOneNetRouter } from "../centralOneNet";
 import { CENTRAL_ONENET_BASE_PATH } from "../../shared/centralOneNet";
 import { createWhatsappWebhookRouter } from "../whatsappWebhook";
 import { registerWhatsappCallStreamRoute } from "../whatsappCallStream";
+import { registerCentralCallStreamRoute } from "../centralCallStream";
 import { createMultiparkWebhookRouter, retryMultiparkDeliveries } from "../multiparkWebhook";
 import { getDeadline, waitUntil } from "@vercel/functions";
 import { deliveryErrorCode } from "../bookingDeliveryQueue";
@@ -71,6 +72,7 @@ try {
   app.use("/api/v1", createMcpApiRouter());
   // Toque das chamadas do WhatsApp por SSE (GET, sessão por cookie).
   registerWhatsappCallStreamRoute(app);
+  registerCentralCallStreamRoute(app);
 
   // Upload multipart (paridade com o index.ts do Railway — os PDAs usam isto
   // p/ a foto de entrada/saída do check-in; sem isto o Vercel dava 404).

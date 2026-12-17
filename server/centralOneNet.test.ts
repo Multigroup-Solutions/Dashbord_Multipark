@@ -12,6 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   flag: true as boolean | undefined,
+  /** Interruptor do registo de chamadas (fase 2) e o que a interpretação faz à BD. */
+  callsFlag: undefined as boolean | undefined,
+  calls: "ok" as "ok" | "fail" | "hang",
   config: null as { username: string; secretHash: string; updatedAt: string } | null,
   rows: [] as any[],
   logs: [] as any[],
@@ -48,8 +51,8 @@ const fakeDb = {
       if (h.hangState) return new Promise(() => undefined);
       const code = h.failState ? "PROTOCOL_CONNECTION_LOST" : h.stateErrors.shift();
       if (code) throw dbError(code, params);
-      expect(params).toEqual(["flag.CENTRAL_ONENET"]);
-      const row = [[{ flag: h.flag ?? null, username: h.config?.username ?? null, secretHash: h.config?.secretHash ?? null, updatedAt: h.config?.updatedAt ?? null }]];
+      expect(params).toEqual(["flag.CENTRAL_ONENET", "flag.CENTRAL_ONENET_CALLS"]);
+      const row = [[{ flag: h.flag ?? null, callsFlag: h.callsFlag ?? null, username: h.config?.username ?? null, secretHash: h.config?.secretHash ?? null, updatedAt: h.config?.updatedAt ?? null }]];
       await h.stateGate;
       return row;
     }
@@ -60,6 +63,11 @@ const fakeDb = {
       if (code) throw dbError(code, params);
       const [at, kind, method, path, paramsJson, client, status, note] = params as any[];
       h.rows.push({ id: h.rows.length + 1, at, kind, method, path, paramsJson, client, status, note });
+      return [{ affectedRows: 1, insertId: h.rows.length }];
+    }
+    if (/INSERT INTO central_onenet_calls/.test(sql)) {
+      if (h.calls === "hang") return new Promise(() => undefined);
+      if (h.calls === "fail") throw dbError("ER_LOCK_DEADLOCK", params);
       return [{ affectedRows: 1 }];
     }
     if (/INSERT INTO central_onenet_config/.test(sql)) {
@@ -108,6 +116,7 @@ import {
 } from "../shared/centralOneNet";
 import { ONENET_ATTEMPTS_MAX, ONENET_ATTEMPTS_PER_IP, ONENET_ATTEMPTS_RESERVED, ONENET_FAIL_MAX, ONENET_RATE_MAX, createCentralOneNetRouter, generateOneNetPassword, hashOneNetPassword, resetOneNetCaches } from "./centralOneNet";
 import { registerCentralRetired } from "./centralRetired";
+import { resetCentralCalls } from "./centralOneNetCalls";
 import { centralRouter } from "./centralRouter";
 import { setCachedFeatureOverride } from "./_core/featureFlags";
 import { createHash } from "node:crypto";
@@ -148,8 +157,9 @@ const later = (ms: number) => {
 const inserts = () => h.queries.filter((q) => /INSERT INTO central_onenet_events/.test(q.sql)).length;
 
 beforeEach(async () => {
-  Object.assign(h, { flag: true, config: { username: USER, secretHash: hashOneNetPassword(PASS), updatedAt: "2026-12-15 10:00:00" }, rows: [], logs: [], queries: [], noTable: false, failInsert: false, hangInsert: false, hangState: false, failState: false, stateErrors: [], stateGate: null, waited: 0, insertErrors: [], insertGate: null, noDb: false, afterRead: null, getDbCalls: 0, migrating: false });
+  Object.assign(h, { flag: true, callsFlag: undefined, calls: "ok", config: { username: USER, secretHash: hashOneNetPassword(PASS), updatedAt: "2026-12-15 10:00:00" }, rows: [], logs: [], queries: [], noTable: false, failInsert: false, hangInsert: false, hangState: false, failState: false, stateErrors: [], stateGate: null, waited: 0, insertErrors: [], insertGate: null, noDb: false, afterRead: null, getDbCalls: 0, migrating: false });
   resetOneNetCaches();
+  resetCentralCalls();
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   const app = express();
   app.set("trust proxy", 1);
@@ -709,6 +719,52 @@ describe("recetor: interruptor, BD e limites", () => {
     h.flag = true;
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + CENTRAL_ONENET_CACHE_S * 1000 + 1 });
     expect((await call("?a=1")).status).toBe(200);
+  });
+});
+
+describe("recetor: passar os avisos a chamadas (fase 2)", () => {
+  const ring = "?sessionId=abc&target=510&remote=%20351910000000&event=IncomingCall";
+  const interpreted = () => h.queries.filter((q) => /central_onenet_calls|central_numbers|interpretedAt/.test(q.sql)).length;
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+
+  it("registo desligado (ou nada gravado): as mesmas consultas de sempre", async () => {
+    for (const off of [undefined, false]) {
+      h.callsFlag = off; resetOneNetCaches(); h.queries = [];
+      expect(await call(ring)).toMatchObject({ status: 200, body: "OK" });
+      await settle();
+      expect(h.queries.map((q) => q.sql.slice(0, 35))).toEqual([expect.stringContaining("SELECT"), expect.stringContaining("INSERT INTO central_onenet_events")]);
+    }
+  });
+
+  it("ligado: o aviso cru fica primeiro e a chamada vem depois, com o número completo; um teste não dá chamada", async () => {
+    h.callsFlag = true;
+    expect(await call(ring)).toMatchObject({ status: 200, body: "OK" });
+    await settle();
+    expect(saved().params.query).toContainEqual(["remote", " 351910000000"]);
+    const order = h.queries.map((q) => q.sql);
+    const raw = order.findIndex((s) => /INSERT INTO central_onenet_events/.test(s));
+    const made = order.findIndex((s) => /INSERT INTO central_onenet_calls/.test(s));
+    expect(made).toBeGreaterThan(raw);
+    expect(h.queries[made].params).toEqual(expect.arrayContaining(["abc", "510", " 351910000000", "+351910000000", "in"]));
+    h.queries = [];
+    expect((await call("")).status).toBe(200);
+    await settle();
+    expect(interpreted()).toBe(0);
+  });
+
+  it("a interpretação a falhar ou presa não muda o 200 nem atrasa, e a consola só leva o código", async () => {
+    h.callsFlag = true;
+    for (const bad of ["fail", "hang"] as const) {
+      h.calls = bad;
+      const before = Date.now();
+      expect(await call(ring)).toMatchObject({ status: 200, body: "OK" });
+      expect(Date.now() - before).toBeLessThan(1_000);
+      await settle();
+      // um bloqueio é repetido 2 vezes, depois do 200, antes de se queixar na consola
+      await vi.waitFor(() => expect(JSON.stringify(warn.mock.calls)).toContain("ER_LOCK_DEADLOCK"));
+    }
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("351910000000");
+    expect(h.rows).toHaveLength(2);
   });
 });
 

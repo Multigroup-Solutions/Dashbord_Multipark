@@ -1,9 +1,13 @@
 /**
- * Lote 45 — Central Vodafone: as chamadas que a consola de cada pessoa
+ * Comunicação → Central. Com o registo de chamadas desligado (interruptor
+ * CENTRAL_ONENET_CALLS) é só o histórico da consola; ligado, passa a ter três
+ * separadores: as chamadas novas, as perdidas e esse histórico.
+ *
+ * Histórico (lote 45): as chamadas que a consola de cada pessoa
  * registou (Jorge, 7 out 2026: "cada um vê as SUAS chamadas, nós vemos
  * todas"). Módulo "central": alcance próprio → só as minhas; admin e super
  * admin → todas, com filtro por pessoa. Só lê. A consola deixou de as registar em
- * dezembro de 2026: fica o histórico.
+ * dezembro de 2026.
  */
 import { useState } from "react";
 import { Link } from "wouter";
@@ -11,16 +15,48 @@ import { PhoneIncoming, PhoneOutgoing, PhoneCall, Loader2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useMultisPage } from "@/components/assistant/useMultisPage";
 import { QueryErrorNote } from "@/components/QueryErrorNote";
+import { CentralCallsTab, CentralMissedTab, useMissedCount } from "@/components/central/CentralLiveCalls";
+import { usePersistedState } from "@/hooks/usePersistedState";
 import { fmtPTDateTime } from "@/lib/lisbonTime";
 import { fmtPhone } from "@/components/crm/crmUi";
 import { telHref } from "@shared/phone";
+import type { CentralTab } from "@shared/multisPage";
 import { CENTRAL_CALLS_UNTIL_LABEL, CENTRAL_CALL_MONTHS, formatCallDuration } from "@shared/centralCalls";
 
 /** Meses fixos: já não entram chamadas novas, e um período a contar de hoje acabava vazio. */
 const PERIODS = [{ value: null, label: "Tudo" }, ...CENTRAL_CALL_MONTHS];
 
 export default function CentralPage() {
+  const setup = trpc.central.setup.useQuery(undefined, { staleTime: 5 * 60_000, refetchOnMount: "always", retry: false });
+  if (setup.isLoading) return <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />;
+  return setup.data?.calls ? <LiveCentral /> : <ConsoleHistory />;
+}
+
+function LiveCentral() {
+  const [tab, setTab] = usePersistedState<CentralTab>("central.tab", "chamadas");
+  useMultisPage({ tab });
+  const pending = useMissedCount();
+  return (
+    <div className="space-y-4">
+      <h1 className="text-lg font-semibold flex items-center gap-2"><PhoneCall className="h-5 w-5" />Central</h1>
+      <Tabs value={tab} onValueChange={(v) => setTab(v as CentralTab)}>
+        <TabsList>
+          <TabsTrigger value="chamadas">Chamadas</TabsTrigger>
+          <TabsTrigger value="perdidas">Perdidas{pending === null ? <span className="text-xs text-muted-foreground" title="Não deu para contar as perdidas por tratar">(?)</span> : pending > 0 && <span className="rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white" aria-label={`${pending} por tratar`}>{pending}</span>}</TabsTrigger>
+          <TabsTrigger value="historico">Histórico da consola</TabsTrigger>
+        </TabsList>
+        <TabsContent value="chamadas"><CentralCallsTab /></TabsContent>
+        <TabsContent value="perdidas"><CentralMissedTab /></TabsContent>
+        <TabsContent value="historico"><ConsoleHistory live /></TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function ConsoleHistory({ live = false }: { live?: boolean }) {
   const [month, setMonth] = useState<string | null>(null);
   const [direction, setDirection] = useState<"all" | "in" | "out">("all");
   const [person, setPerson] = useState<string>("all");
@@ -63,7 +99,7 @@ export default function CentralPage() {
       {q.isLoading && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
 
       <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-        Só histórico: a consola da Vodafone registou chamadas até {CENTRAL_CALLS_UNTIL_LABEL}. As chamadas novas ainda não aparecem aqui.
+        Só histórico: a consola da Vodafone registou chamadas até {CENTRAL_CALLS_UNTIL_LABEL}. {live ? "As novas estão no separador Chamadas." : "As chamadas novas ainda não aparecem aqui."}
       </p>
 
       {d && (

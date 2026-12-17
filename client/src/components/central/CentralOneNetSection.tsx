@@ -1,8 +1,8 @@
 /**
  * "Integração CRM" do portal One Net, dentro do cartão da Central Vodafone (só
- * super admin), fase 1: o endereço e o acesso a pôr no portal (a palavra-passe
- * só aparece ao gerar) e os pedidos que chegam, tal como chegam. Não interpreta
- * nada. Servidor: server/centralOneNet.ts.
+ * super admin): o endereço e o acesso a pôr no portal (a palavra-passe só
+ * aparece ao gerar) e os pedidos que chegam, tal como chegam. Servidor:
+ * server/centralOneNet.ts.
  */
 import { useEffect, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
@@ -10,7 +10,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { QueryErrorNote } from "@/components/QueryErrorNote";
-import { STICKY_FIRST_COL } from "@/components/finance/layoutClasses";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -87,8 +86,10 @@ export function CentralOneNetSection() {
         )}
       </div>
       <p className="text-xs text-muted-foreground">
-        O portal da Vodafone avisa a dashboard das chamadas de <b>todos os números</b> da empresa. Por agora a dashboard <b>só guarda e mostra</b> o que
-        chega, para se perceber o que a Vodafone manda: não entra nas chamadas, não conta no Desempenho e não toca.
+        O portal da Vodafone avisa a dashboard das chamadas de <b>todos os números</b> da empresa. Aqui vê-se o que chega, tal como chega.
+        {d && (d.callsEnabled
+          ? <> O <b>registo de chamadas</b> está ligado: com isto a dashboard faz a lista de chamadas e a das perdidas, em Comunicação → Central.</>
+          : <> O <b>registo de chamadas</b> está desligado: os avisos ficam só guardados. Liga-se em Definições → Automações → <b>Central Vodafone: registo de chamadas e perdidas</b>.</>)}
       </p>
       {q.isError && <QueryErrorNote error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} what="os eventos do portal One Net" />}
 
@@ -98,6 +99,7 @@ export function CentralOneNetSection() {
         <li>Liga em Definições → Automações → <b>Central Vodafone: receber os eventos do portal One Net</b>.</li>
         <li>Gera aqui a palavra-passe e copia-a: só aparece uma vez.</li>
         <li>No portal One Net: <b>Gestão de chamadas → Integração CRM</b>. Para o 1.º teste, começa por um só número: Números da empresa (ou de utilizadores) → o número → <b>Integração CRM</b>.</li>
+        <li>No mesmo sítio, marca <b>Eventos avançados de tratamento de chamadas</b>. Sem isso a Vodafone só avisa que a chamada começou: não se sabe se foi atendida, quanto durou nem se foi perdida.</li>
         <li>Cola o endereço em "IP de destino", o utilizador e a palavra-passe, e carrega em <b>Teste de ligação</b>. Se o teste cá chegar, aparece em baixo.</li>
         <li>Faz uma chamada para esse número e vê aqui o que chegou.</li>
       </ol>
@@ -160,15 +162,15 @@ export function CentralOneNetSection() {
             </div>
           )}
           {d.rows.length === 0 ? <div className="rounded-md border p-2 text-xs text-muted-foreground">Ainda não chegou nada.</div> : (
-            <div className="max-h-96 overflow-auto rounded-md border">
-              <table className={`w-full text-xs ${STICKY_FIRST_COL}`}>
-                <thead className="text-left text-muted-foreground"><tr><th className="p-2 font-medium">Hora</th><th className="p-2 font-medium">Tipo</th><th className="p-2 font-medium">O que chegou</th></tr></thead>
-                <tbody className="divide-y">
+            <div className="max-h-96 overflow-auto rounded-md border text-xs">
+              {/* No telemóvel: hora e tipo na mesma linha e o que chegou por baixo, a toda a largura */}
+              <div className="hidden grid-cols-[7.5rem_8rem_1fr] text-muted-foreground sm:grid"><div className="p-2 font-medium">Hora</div><div className="p-2 font-medium">Tipo</div><div className="p-2 font-medium">O que chegou</div></div>
+              <div className="divide-y">
                   {d.rows.map((r) => (
-                    <tr key={r.id} className="align-top">
-                      <td className="p-2 whitespace-nowrap tabular-nums">{r.at ? when(r.at) : "?"}</td>
-                      <td className="p-2 whitespace-nowrap"><Badge variant="outline" className={KIND[r.kind]?.cls}>{KIND[r.kind]?.label ?? r.kind}</Badge></td>
-                      <td className="p-2 space-y-0.5">
+                    <div key={r.id} className="flex flex-wrap items-start sm:grid sm:grid-cols-[7.5rem_8rem_1fr]">
+                      <div className="p-2 whitespace-nowrap tabular-nums">{r.at ? when(r.at) : "?"}</div>
+                      <div className="p-2 whitespace-nowrap"><Badge variant="outline" className={KIND[r.kind]?.cls}>{KIND[r.kind]?.label ?? r.kind}</Badge></div>
+                      <div className="w-full min-w-0 space-y-0.5 px-2 pb-2 sm:pt-2">
                         {[...r.query, ...r.body].map(([k, v], i) => (
                           <div key={i} className="font-mono text-[11px] break-all whitespace-pre-wrap"><span className="font-semibold">{k}</span> = {v}</div>
                         ))}
@@ -180,11 +182,10 @@ export function CentralOneNetSection() {
                         <div className="text-[11px] text-muted-foreground break-all">
                           {r.method} {r.path} · resposta {r.status}{r.note ? ` · ${r.note}` : ""}{r.client ? ` · ${r.client}` : ""}
                         </div>
-                      </td>
-                    </tr>
+                      </div>
+                    </div>
                   ))}
-                </tbody>
-              </table>
+              </div>
             </div>
           )}
         </div>
