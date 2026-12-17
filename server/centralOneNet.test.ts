@@ -760,8 +760,9 @@ describe("recetor: passar os avisos a chamadas (fase 2)", () => {
       expect(await call(ring)).toMatchObject({ status: 200, body: "OK" });
       expect(Date.now() - before).toBeLessThan(1_000);
       await settle();
+      // um bloqueio é repetido 2 vezes, depois do 200, antes de se queixar na consola
+      await vi.waitFor(() => expect(JSON.stringify(warn.mock.calls)).toContain("ER_LOCK_DEADLOCK"));
     }
-    expect(JSON.stringify(warn.mock.calls)).toContain("ER_LOCK_DEADLOCK");
     expect(JSON.stringify(warn.mock.calls)).not.toContain("351910000000");
     expect(h.rows).toHaveLength(2);
   });

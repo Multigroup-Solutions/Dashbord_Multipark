@@ -4617,7 +4617,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "Só aparece com o registo ligado.",
        "children": [],
        "container": false,
-       "chars": 1352
+       "chars": 1482
       },
       {
        "id": "central.md#historico-da-consola",

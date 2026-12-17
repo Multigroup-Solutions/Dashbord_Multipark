@@ -108,32 +108,62 @@ const DB_TIMEOUT_MS = 10_000;
 const DB_TIMEOUT = "CENTRAL_TIMEOUT";
 const timed = (db: Db): Db => ({ execute: (q) => within(db.execute(q), DB_TIMEOUT_MS, DB_TIMEOUT) });
 
-/** Avisos que falharam sozinhos → quando se volta a tentar. Entretanto o varrimento passa-lhes à frente. */
+/** Erros do que vem no aviso: só com estes se parte logo o bloco e se põe o aviso de lado. */
+const DATA_ERRORS = new Set(["ER_DATA_TOO_LONG", "ER_TRUNCATED_WRONG_VALUE", "ER_TRUNCATED_WRONG_VALUE_FOR_FIELD", "ER_WARN_DATA_OUT_OF_RANGE", "ER_BAD_NULL_ERROR"]);
+/** Duas escritas à espera uma da outra: repete-se o mesmo bloco, até 2 vezes. */
+const LOCK_ERRORS = new Set(["ER_LOCK_DEADLOCK", "ER_LOCK_WAIT_TIMEOUT"]);
+/** Avisos postos de lado → quando se volta a tentar. Entretanto o varrimento passa-lhes à frente. */
 const failing = new Map<number, number>();
 const FAILING_RETRY_MS = 10 * 60_000;
 const FAILING_MAX = 1_000;
 /** Com mais falhas do que isto seguidas o mal não é de um aviso: para-se. */
 const FAILURES_MAX = 20;
+/**
+ * Não nulo = houve um erro desconhecido (nem dados, nem bloqueio, nem ligação) e
+ * o varrimento seguinte isola o aviso que o dá. Leva os que já falharam sozinhos
+ * no anterior; à segunda vez seguida são postos de lado.
+ */
+let suspects: Set<number> | null = null;
+
+interface Run { left: number; isolate: boolean; entered: number; alone: number[] }
+const newRun = (isolate: boolean): Run => ({ left: FAILURES_MAX, isolate, entered: 0, alone: [] });
+function setAside(id: number): void {
+  if (failing.size >= FAILING_MAX) failing.clear();
+  failing.set(id, Date.now() + FAILING_RETRY_MS);
+}
+
+async function applyRetrying(db: Db, notices: RawNotice[]): Promise<void> {
+  for (let again = 2; ; again--) {
+    try { return await applyNotices(db, notices); } catch (e) {
+      if (!again || !LOCK_ERRORS.has(centralErrCode(e))) throw e;
+      await new Promise((r) => setTimeout(r, 50 + Math.random() * 150));
+    }
+  }
+}
 
 /**
- * Interpreta um bloco. Se falhar por causa do que lá vem, parte-o ao meio até
- * isolar o aviso que falha, que fica por interpretar e para mais tarde; os
- * outros passam. Se a BD não responder (ou falhar tudo), lança.
+ * Interpreta um bloco. Se falhar por causa dos dados (ou, a isolar, com um erro
+ * desconhecido), parte-o ao meio até chegar ao aviso que falha; os outros
+ * passam. Com qualquer outro erro lança: fica tudo para o varrimento seguinte.
  */
-async function applyAround(db: Db, notices: RawNotice[], budget = { left: FAILURES_MAX }): Promise<void> {
-  try { await applyNotices(db, notices); } catch (e) {
-    if (connectionError(e) || centralErrCode(e) === DB_TIMEOUT) throw e;
+async function applyAround(db: Db, notices: RawNotice[], run: Run): Promise<void> {
+  try { await applyRetrying(db, notices); run.entered += notices.length; } catch (e) {
+    const code = centralErrCode(e), data = DATA_ERRORS.has(code);
+    if (!data) {
+      if (connectionError(e) || code === DB_TIMEOUT || LOCK_ERRORS.has(code)) throw e;
+      suspects ??= new Set();
+      if (!run.isolate) throw e;
+    }
     if (notices.length > 1) {
       const half = Math.ceil(notices.length / 2);
-      await applyAround(db, notices.slice(0, half), budget);
-      await applyAround(db, notices.slice(half), budget);
+      await applyAround(db, notices.slice(0, half), run);
+      await applyAround(db, notices.slice(half), run);
       return;
     }
-    if (failing.size >= FAILING_MAX) failing.clear();
-    failing.set(notices[0].id, Date.now() + FAILING_RETRY_MS);
-    console.warn(`[central-chamadas] aviso #${notices[0].id} por interpretar:`, centralErrCode(e));
-    budget.left -= 1;
-    if (budget.left <= 0) throw e;
+    if (data) setAside(notices[0].id); else run.alone.push(notices[0].id);
+    console.warn(`[central-chamadas] aviso #${notices[0].id} por interpretar:`, code);
+    run.left -= 1;
+    if (run.left <= 0) throw e;
   }
 }
 
@@ -148,32 +178,35 @@ let sweptAt = 0;
 export function sweepPending(rawDb: Db, everyMs: number): Promise<number> {
   if (sweeping) return sweeping;
   if (Date.now() - sweptAt < everyMs) return Promise.resolve(0);
-  const run = (async () => {
+  const work = (async () => {
     const db = timed(rawDb);
     const started = Date.now();
-    const budget = { left: FAILURES_MAX };
+    const run = newRun(suspects !== null);
     for (const [id, retryAt] of failing) if (retryAt <= started) failing.delete(id);
     const skip = [...failing.keys()];
     let lastId = 0;
-    let done = 0;
     try {
       for (let i = 0; i < SWEEP_MAX_BATCHES && Date.now() - started < SWEEP_MAX_MS; i++) {
         const rows = rowsOf(await db.execute(sql`SELECT /*+ MAX_EXECUTION_TIME(8000) */ id, at, paramsJson FROM central_onenet_events
             WHERE interpretedAt IS NULL AND kind = 'evento' AND id > ${lastId} ${skip.length ? sql`AND id NOT IN (${inList(skip)})` : sql``} ORDER BY id LIMIT ${sql.raw(String(BATCH))}`));
         if (!rows.length) break;
-        const before = budget.left;
-        await applyAround(db, rows.map((r) => ({ id: Number(r.id), at: utcMs(msOf(r.at) ?? Date.now()), paramsJson: r.paramsJson ? String(r.paramsJson) : null })), budget);
-        done += rows.length - (before - budget.left);
+        await applyAround(db, rows.map((r) => ({ id: Number(r.id), at: utcMs(msOf(r.at) ?? Date.now()), paramsJson: r.paramsJson ? String(r.paramsJson) : null })), run);
         lastId = Number(rows[rows.length - 1].id);
         if (rows.length < BATCH) break;
       }
     } catch (e) {
       console.warn("[central-chamadas] avisos por interpretar, ficam para a próxima:", centralErrCode(e));
     }
-    return done;
+    if (run.isolate) {
+      // Se nada entrou, o mal é da BD e não destes avisos: não contam.
+      const alone = run.entered ? run.alone : [];
+      for (const id of alone) if (suspects?.has(id)) setAside(id);
+      suspects = run.alone.length ? new Set(alone) : null;
+    }
+    return run.entered;
   })().finally(() => { sweptAt = Date.now(); sweeping = null; });
-  sweeping = run;
-  return run;
+  sweeping = work;
+  return work;
 }
 
 /** Ao abrir o ecrã: espera um pouco pelo que estiver por interpretar, sem prender a página. */
@@ -198,9 +231,9 @@ export function interpretNotice(db: Db, notice: RawNotice): Promise<void> {
     let ok = true;
     while (ok && queue.length) {
       const batch = queue.splice(0, BATCH);
-      try { await applyAround(timed(db), batch); } catch (e) {
+      try { await applyAround(timed(db), batch, newRun(false)); } catch (e) {
         ok = false;
-        queue = []; // a BD não responde: estão guardados, apanha-os o varrimento
+        queue = []; // estão guardados: apanha-os o varrimento
         console.warn("[central-chamadas] avisos por interpretar, ficam para o varrimento:", centralErrCode(e));
       }
     }
@@ -212,7 +245,7 @@ export function interpretNotice(db: Db, notice: RawNotice): Promise<void> {
 
 /** Esquece o que está em memória (testes). */
 export function resetCentralCalls(): void {
-  knownTargets.clear(); failing.clear();
+  knownTargets.clear(); failing.clear(); suspects = null;
   sweeping = null; sweptAt = 0; queue = []; draining = null; recent = null;
 }
 
@@ -319,21 +352,30 @@ export async function missedPhones(db: Db, targets: Targets, now = Date.now()): 
       FROM central_onenet_calls c WHERE ${missedWhere(targets, false, now)} LIMIT 2000`)).map((r) => ({ remoteRaw: r.remoteRaw == null ? null : String(r.remoteRaw), remoteE164: r.remoteE164 ? String(r.remoteE164) : null }));
 }
 
+/** Uma marcação de "Já tratei": quando (ms, ao segundo: `handledAt` é DATETIME) e de quem. */
+export interface MissedMark { at: number; by: number }
 /**
- * Marca (ou desfaz) perdidas como tratadas. "forbidden" se alguma não existir ou
- * for de um número que a pessoa não vê: aí não mexe em nenhuma. Devolve as que
- * mudaram: as que outra pessoa já tinha marcado ficam como ela as deixou.
+ * Marca perdidas como tratadas com `mark`, ou desfaz essa marcação e só essa.
+ * "forbidden" se alguma não existir ou for de um número que a pessoa não vê: aí
+ * não mexe em nenhuma. Devolve as que mudaram mesmo: se duas pessoas carregarem
+ * ao mesmo tempo, cada chamada fica (e conta) só para uma.
  */
-export async function setMissedHandled(db: Db, targets: Targets, ids: number[], handled: boolean, userId: number): Promise<{ ids: number[]; calls: number } | "forbidden"> {
+export async function setMissedHandled(db: Db, targets: Targets, ids: number[], handled: boolean, mark: MissedMark): Promise<{ ids: number[]; calls: number } | "forbidden"> {
   const wanted = [...new Set(ids)];
-  const seen = rowsOf(await db.execute(sql`SELECT c.id, c.sessionId, c.handledAt FROM central_onenet_calls c WHERE c.id IN (${inList(wanted)}) AND ${targetSql(targets)} AND ${MISSED}`));
+  const read = async () => rowsOf(await db.execute(sql`SELECT c.id, c.sessionId, c.handledAt, c.handledByUserId FROM central_onenet_calls c WHERE c.id IN (${inList(wanted)}) AND ${targetSql(targets)} AND ${MISSED}`));
+  const marked = (r: any) => msOf(r.handledAt) === mark.at && Number(r.handledByUserId) === mark.by;
+  const seen = await read();
   if (seen.length !== wanted.length) return "forbidden";
-  const change = seen.filter((r) => (r.handledAt == null) === handled);
-  const changed = change.map((r) => Number(r.id));
-  if (changed.length) await db.execute(handled
-    ? sql`UPDATE central_onenet_calls SET handledAt = ${utc(Date.now())}, handledByUserId = ${userId} WHERE id IN (${inList(changed)}) AND handledAt IS NULL`
-    : sql`UPDATE central_onenet_calls SET handledAt = NULL, handledByUserId = NULL WHERE id IN (${inList(changed)})`);
-  return { ids: changed, calls: new Set(change.map((r) => String(r.sessionId))).size };
+  let change = seen.filter((r) => (handled ? r.handledAt == null : marked(r)));
+  if (change.length && handled) {
+    await db.execute(sql`UPDATE central_onenet_calls SET handledAt = ${utc(mark.at)}, handledByUserId = ${mark.by} WHERE id IN (${inList(change.map((r) => Number(r.id)))}) AND handledAt IS NULL`);
+    const mine = new Set((await read()).filter(marked).map((r) => Number(r.id)));
+    change = change.filter((r) => mine.has(Number(r.id)));
+  } else if (change.length) {
+    const res: any = await db.execute(sql`UPDATE central_onenet_calls SET handledAt = NULL, handledByUserId = NULL WHERE id IN (${inList(change.map((r) => Number(r.id)))}) AND handledAt = ${utc(mark.at)} AND handledByUserId = ${mark.by}`);
+    if (!res?.[0]?.affectedRows) change = []; // outra pessoa desfez primeiro
+  }
+  return { ids: change.map((r) => Number(r.id)), calls: new Set(change.map((r) => String(r.sessionId))).size };
 }
 
 // ─── A tocar agora (aviso no ecrã) ──────────────────────────────────────────

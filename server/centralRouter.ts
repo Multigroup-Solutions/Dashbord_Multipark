@@ -209,6 +209,7 @@ export const centralRouter = router({
             key, ...number, who: who(list[0]), ids: list.map((r) => r.id), times: countCalls(list, !number.hidden), lastAt: toIso(list[0].startedAt)!,
             numbers: [...new Set(list.map((r) => r.target))].map((t) => ({ target: t, name: label.get(t) ?? null })),
             handledBy: list[0].handledBy, handledAt: toIso(list[0].handledAt),
+            mark: list[0].handledAt !== null && list[0].handledById !== null ? { at: list[0].handledAt, by: list[0].handledById } : null,
           };
         }),
       };
@@ -221,16 +222,17 @@ export const centralRouter = router({
     return new Set((await calls.missedPhones(db, targets)).map(partyKey)).size;
   })),
 
-  /** "Já tratei" e desfazer. Só perdidas de números que a pessoa vê; basta uma de outro número para recusar tudo. Devolve as que mudaram, para o "Desfazer". */
+  /** "Já tratei" e desfazer. Só perdidas de números que a pessoa vê; basta uma de outro número para recusar tudo. Devolve as que mudaram e a marcação, para o "Desfazer": só desfaz a marcação que a pessoa viu (`mark`). */
   missedHandled: protectedProcedure
-    .input(z.object({ ids: z.array(z.number().int().positive()).min(1).max(500), handled: z.boolean() }))
+    .input(z.object({ ids: z.array(z.number().int().positive()).min(1).max(500), handled: z.boolean(), mark: z.object({ at: z.number().int().positive(), by: z.number().int().positive() }).optional() }).refine((x) => x.handled || x.mark, "Falta dizer que marcação se desfaz."))
     .mutation(({ ctx, input }) => readable(async () => {
       const { calls, db, targets } = await liveAccess(ctx.user, "edit");
-      const done = await calls.setMissedHandled(db, targets, input.ids, input.handled, ctx.user.id);
+      const mark = !input.handled && input.mark ? input.mark : { at: Math.floor(Date.now() / 1000) * 1000, by: ctx.user.id };
+      const done = await calls.setMissedHandled(db, targets, input.ids, input.handled, mark);
       if (done === "forbidden") throw new TRPCError({ code: "FORBIDDEN", message: "Essa chamada perdida não é de um número teu." });
       if (done.ids.length) await logActivity({ userId: ctx.user.id, action: "update", entity: "central_missed", entityId: done.ids[0],
         details: `${done.calls === 1 ? "1 chamada perdida" : `${done.calls} chamadas perdidas`} da central ${input.handled ? "marcadas como tratadas" : "de volta à lista por tratar"}` }).catch(() => null);
-      return { ids: done.ids };
+      return { ids: done.ids, mark };
     })),
 
   /** As que estão a tocar num número da própria pessoa (aviso no ecrã). Só as dela, mesmo para quem vê todas as chamadas. `on: false` = já não há nada para ouvir. */

@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   fail: null as RegExp | null,
   failWith: null as ((sql: string, params: unknown[]) => string | null) | null,
   hang: null as RegExp | null,
+  before: null as ((sql: string) => Promise<void>) | null,
   access: {} as any,
   scopeSeen: [] as any[],
   visibleClients: [] as number[],
@@ -33,6 +34,7 @@ const fakeDb = {
   execute: async (q: any) => {
     const { sql, params } = dialect.sqlToQuery(q);
     h.queries.push(sql);
+    if (h.before) await h.before(sql);
     if (h.fail?.test(sql)) throw Object.assign(new Error(`Failed query\nparams: ${params.join(",")}`), { cause: { code: "ER_LOCK_DEADLOCK" } });
     const code = h.failWith?.(sql, params);
     if (code) throw Object.assign(new Error("Failed query"), { cause: { code } });
@@ -112,7 +114,7 @@ beforeEach(() => {
     CREATE TABLE crm_client_phones (clientId INTEGER, phone TEXT);
     CREATE TABLE crm_contacts (id INTEGER PRIMARY KEY, name TEXT, phoneE164 TEXT);
     INSERT INTO users VALUES (1,'Ana','a@x','frontoffice',1),(2,'Bruno','b@x','frontoffice',1),(3,'Carla','c@x','super_admin',1),(4,'Dario','d@x','extra',1),(5,'Eva','e@x','frontoffice',0),(6,'Filipa','f@x','frontoffice',1),(7,'Gil','g@x','extra',1);`);
-  Object.assign(h, { queries: [], logs: [], fail: null, failWith: null, hang: null, access: { all: true, defaultCityId: null, cityIds: [], projectIds: [], missingCostCenter: false }, scopeSeen: [], visibleClients: [], bookings: [], bookingError: false, bookingHang: false, bookingCalls: 0, user: null, overrides: {} });
+  Object.assign(h, { queries: [], logs: [], fail: null, failWith: null, hang: null, before: null, access: { all: true, defaultCityId: null, cityIds: [], projectIds: [], missingCostCenter: false }, scopeSeen: [], visibleClients: [], bookings: [], bookingError: false, bookingHang: false, bookingCalls: 0, user: null, overrides: {} });
   resetCentralCalls(); resetCallerNames();
   turn(true, true);
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -289,6 +291,59 @@ describe("varrimento e fila", () => {
     await sweepPending(db, 0);
     expect(h.queries.filter((q) => /INSERT INTO central_onenet_calls/.test(q)).length).toBeLessThan(50);
   });
+  const inserts = () => h.queries.filter((q) => /INSERT INTO central_onenet_calls/.test(q)).length;
+  const unread = () => h.db.prepare("SELECT id FROM central_onenet_events WHERE interpretedAt IS NULL ORDER BY id").all().map((e: any) => e.id);
+  it("um bloqueio passageiro na BD num aviso sozinho: repete e a chamada aparece logo", async () => {
+    for (const code of ["ER_LOCK_DEADLOCK", "ER_LOCK_WAIT_TIMEOUT"]) {
+      let times = 2;
+      h.failWith = (q) => (/INSERT INTO central_onenet_calls/.test(q) && times-- > 0 ? code : null);
+      await interpretNotice(db, store(notice("06:00:00", "IncomingCall", { session: code })));
+      expect(all().map((c) => c.sessionId), code).toContain(code);
+    }
+    expect(unread()).toEqual([]);
+    // se continuar, desiste à terceira sem pôr o aviso de lado: o varrimento seguinte apanha-o
+    h.failWith = (q) => (/INSERT INTO central_onenet_calls/.test(q) ? "ER_LOCK_DEADLOCK" : null); h.queries = [];
+    await interpretNotice(db, store(notice("06:01:00", "IncomingCall", { session: "teimoso" })));
+    expect(inserts()).toBe(3);
+    h.failWith = null;
+    expect(await sweepPending(db, 0)).toBe(1);
+    expect(all()).toHaveLength(3);
+  });
+  it("outro erro passageiro (BD a desligar, consulta interrompida, só de leitura) num aviso sozinho: entra no varrimento seguinte", async () => {
+    for (const code of ["ER_SERVER_SHUTDOWN", "ER_QUERY_INTERRUPTED", "ER_OPTION_PREVENTS_STATEMENT", "ER_INVENTADO"]) {
+      h.failWith = (q) => (/INSERT INTO central_onenet_calls/.test(q) ? code : null); h.queries = [];
+      await interpretNotice(db, store(notice("06:00:00", "IncomingCall", { session: code })));
+      expect(inserts(), code).toBe(1);
+      h.failWith = null;
+      expect(await sweepPending(db, 0), code).toBe(1);
+    }
+    expect(all()).toHaveLength(4);
+  });
+  it("a BD em baixo durante vários varrimentos: quando volta entram todos no primeiro", async () => {
+    for (let i = 0; i < 130; i++) store(notice(T("05:00:00") + i * 1000, "IncomingCall", { session: `b${i}` }));
+    h.failWith = (q) => (/INSERT|UPDATE/.test(q) ? "ER_OPTION_PREVENTS_STATEMENT" : null);
+    for (let i = 0; i < 6; i++) expect(await sweepPending(db, 0)).toBe(0);
+    h.failWith = null;
+    expect(await sweepPending(db, 0)).toBe(130);
+    expect(unread()).toEqual([]);
+  });
+  it("um erro desconhecido e permanente num só aviso: os outros entram no 2.º varrimento e ao 4.º já nem se tenta", async () => {
+    const ns = Array.from({ length: 230 }, (_, i) => store(notice(T("05:00:00") + i * 1000, "IncomingCall", { session: `p${i}` })));
+    h.failWith = (q, params) => (/INSERT INTO central_onenet_calls/.test(q) && params.includes("p7") ? "ER_INVENTADO" : null);
+    expect(await sweepPending(db, 0)).toBe(0); // pode ser passageiro: fica tudo para o seguinte
+    expect(await sweepPending(db, 0)).toBe(229);
+    expect(unread()).toEqual([ns[7].id]);
+    store(notice("06:00:00", "IncomingCall", { session: "n1" }));
+    expect(await sweepPending(db, 0)).toBe(1); // segunda vez seguida que falha sozinho: posto de lado
+    store(notice("06:01:00", "IncomingCall", { session: "n2" })); h.queries = [];
+    expect(await sweepPending(db, 0)).toBe(1);
+    expect(inserts()).toBe(1);
+    expect(unread()).toEqual([ns[7].id]);
+  });
+  it("as linhas são escritas por ordem de sessão e número, venham os avisos como vierem", async () => {
+    await applyNotices(db, [["s2", "510"], ["s1", "511"], ["s10", "510"], ["s1", "510"]].map(([session, target]) => notice("06:00:00", "IncomingCall", { session, target })));
+    expect(all().map((c) => `${c.sessionId}/${c.target}`)).toEqual(["s1/510", "s1/511", "s10/510", "s2/510"]);
+  });
   it("uma escrita pendurada não para a fila: ao fim de 10 s desiste e o aviso seguinte entra", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: Date.now() });
     const n = store(notice("06:00:00", "IncomingCall", { session: "presa" }));
@@ -407,15 +462,63 @@ describe("o que cada pessoa vê", () => {
     person("510", 6);
     const ana = as("frontoffice", 1), filipa = as("frontoffice", 6);
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
-    expect(await ana.missedHandled({ ids: [1], handled: true })).toEqual({ ids: [1] });
+    expect(await ana.missedHandled({ ids: [1], handled: true })).toMatchObject({ ids: [1], mark: { by: 1 } });
     vi.setSystemTime(Date.now() + 60_000);
     // o ecrã da Filipa ainda mostrava as duas: só marca a que faltava, e é só essa que o "Desfazer" repõe
-    expect(await filipa.missedHandled({ ids: [1, 2], handled: true })).toEqual({ ids: [2] });
+    expect(await filipa.missedHandled({ ids: [1, 2], handled: true })).toMatchObject({ ids: [2], mark: { by: 6 } });
     const { groups } = await ana.missed({ handled: true });
     expect(groups.map((g) => [g.ids, g.handledBy, g.times])).toEqual([[[2], "Filipa", 1], [[1], "Ana", 1]]);
     expect(new Set(groups.map((g) => g.key)).size).toBe(2);
-    await filipa.missedHandled({ ids: groups[0].ids, handled: false });
+    await filipa.missedHandled({ ids: groups[0].ids, handled: false, mark: groups[0].mark! });
     expect((await ana.missed({ handled: true })).groups.map((g) => g.ids)).toEqual([[1]]);
+  });
+  it("duas pessoas a carregar ao mesmo tempo: cada chamada fica só de uma, com um registo, e o Desfazer da outra não lhe mexe", async () => {
+    person("510", 6);
+    const ana = as("frontoffice", 1), filipa = as("frontoffice", 6);
+    /** Só deixa passar as escritas depois de as duas pessoas terem lido. */
+    const together = async <T,>(work: () => Promise<T>) => {
+      let reads = 0, open = () => undefined as void;
+      const both = new Promise<void>((r) => { open = r; });
+      h.before = async (q) => { if (/^SELECT c\.id, c\.sessionId, c\.handledAt/.test(q) && ++reads === 2) open(); if (/^UPDATE central_onenet_calls/.test(q)) await both; };
+      try { return await work(); } finally { h.before = null; }
+    };
+    const done = await together(() => Promise.all([ana, filipa].map((p) => p.missedHandled({ ids: [1, 2], handled: true }))));
+    expect(done.map((d) => d.ids.length).sort()).toEqual([0, 2]);
+    expect(h.logs).toHaveLength(1);
+    const winner = done[0].ids.length ? 0 : 1, users = [ana, filipa];
+    expect(h.logs[0].userId).toBe(done[winner].mark.by);
+    // quem perdeu não desfaz a de quem ganhou, nem com os ids à mão
+    expect((await users[1 - winner].missedHandled({ ids: [1, 2], handled: false, mark: done[1 - winner].mark })).ids).toEqual([]);
+    expect(all().filter((c) => c.handledByUserId === done[winner].mark.by).map((c) => c.id)).toEqual([1, 2]);
+    // desfazer ao mesmo tempo a mesma marcação: também só conta uma vez
+    const mark = done[winner].mark;
+    const undone = await together(() => Promise.all(users.map((p) => p.missedHandled({ ids: [1, 2], handled: false, mark }))));
+    expect(undone.map((d) => d.ids.length).sort()).toEqual([0, 2]);
+    expect(h.logs).toHaveLength(2);
+    await expect(ana.missedHandled({ ids: [1], handled: false })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+  it("o Desfazer de uma lista antiga não apaga uma marcação mais nova da mesma pessoa", async () => {
+    const ana = as("frontoffice", 1);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    const old = await ana.missedHandled({ ids: [1], handled: true });
+    await ana.missedHandled({ ids: [1], handled: false, mark: old.mark });
+    vi.setSystemTime(Date.now() + 5_000);
+    await ana.missedHandled({ ids: [1], handled: true });
+    expect((await ana.missedHandled({ ids: [1], handled: false, mark: old.mark })).ids).toEqual([]);
+    expect(all()[0].handledAt).not.toBeNull();
+  });
+  it("a contagem do separador: com erro nunca parece zero", async () => {
+    const q = { data: undefined as number | undefined, isError: false };
+    vi.doMock("@/lib/trpc", () => ({ trpc: { central: { missedCount: { useQuery: () => q } } } }));
+    const { useMissedCount } = await import("../client/src/components/central/CentralLiveCalls");
+    expect(useMissedCount()).toBe(0);
+    q.isError = true;
+    expect(useMissedCount()).toBeNull();
+    q.data = 3;
+    expect(useMissedCount()).toBe(3); // o último valor bom
+    Object.assign(q, { data: 0, isError: false });
+    expect(useMissedCount()).toBe(0);
+    vi.doUnmock("@/lib/trpc");
   });
   it("quem só pode ver: a lista diz que não pode marcar, e marcar é recusado", async () => {
     expect((await as("frontoffice", 1).missed()).canMark).toBe(true);
@@ -430,12 +533,12 @@ describe("o que cada pessoa vê", () => {
     await expect(ana.missedHandled({ ids: [999], handled: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(all().every((r) => r.handledAt === null)).toBe(true);
     expect(h.logs).toEqual([]);
-    await ana.missedHandled({ ids: [1, 2], handled: true });
+    const { mark } = await ana.missedHandled({ ids: [1, 2], handled: true });
     expect((await ana.missed()).groups.map((g) => g.hidden)).toEqual([true]);
     expect((await ana.missed({ handled: true })).groups).toMatchObject([{ ids: [2, 1], handledBy: "Ana" }]);
     expect(JSON.stringify(h.logs)).toMatch(/2 chamadas perdidas/);
     expect(JSON.stringify(h.logs)).not.toMatch(/\d{7,}/);
-    await ana.missedHandled({ ids: [1, 2], handled: false });
+    await ana.missedHandled({ ids: [1, 2], handled: false, mark });
     expect((await ana.missed()).groups).toHaveLength(2);
     await as("admin", 9).missedHandled({ ids: [3], handled: true });
     // só perdidas: uma atendida não se marca

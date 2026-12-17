@@ -45,7 +45,7 @@ function LiveCentral() {
       <Tabs value={tab} onValueChange={(v) => setTab(v as CentralTab)}>
         <TabsList>
           <TabsTrigger value="chamadas">Chamadas</TabsTrigger>
-          <TabsTrigger value="perdidas">Perdidas{pending > 0 && <span className="rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white" aria-label={`${pending} por tratar`}>{pending}</span>}</TabsTrigger>
+          <TabsTrigger value="perdidas">Perdidas{pending === null ? <span className="text-xs text-muted-foreground" title="Não deu para contar as perdidas por tratar">(?)</span> : pending > 0 && <span className="rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white" aria-label={`${pending} por tratar`}>{pending}</span>}</TabsTrigger>
           <TabsTrigger value="historico">Histórico da consola</TabsTrigger>
         </TabsList>
         <TabsContent value="chamadas"><CentralCallsTab /></TabsContent>
