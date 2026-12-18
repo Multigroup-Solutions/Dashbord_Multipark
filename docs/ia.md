@@ -122,7 +122,7 @@ Os modelos da Google mudam depressa. Confirma os modelos em
 
 ## 3. Funcionalidades e interruptores
 
-Os interruptores estão em Definições → Automações → *Inteligência artificial*.
+Os interruptores estão em Definições → Automações: o geral (`AI_ENABLED`) e os do Multis na secção *Inteligência artificial*; os outros na secção do assunto (WhatsApp, Reclamações e críticas, Email e notificações…), com a etiqueta "IA".
 Também existem como env (`on`/`off`). O valor escolhido na página sobrepõe-se ao
 da env.
 

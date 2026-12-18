@@ -6,7 +6,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { AUTOMATION_FLAGS, AUTOMATION_SECTIONS, groupFlagsBySection } from "../shared/appSettings";
+import { AI_FEATURES } from "../shared/aiFeatures";
+import { AUTOMATION_FLAGS, AUTOMATION_SECTIONS, automationSectionNote, flagNeedsAiMaster, groupFlagsBySection } from "../shared/appSettings";
 
 // Os 108 interruptores tal como estavam no origin/main antes das secções
 // (nome e omissão: ":off" = defaultEnabled false, ":on" = true explícito).
@@ -37,9 +38,16 @@ const sig = (f: (typeof AUTOMATION_FLAGS)[number]) =>
   f.name + (f.defaultEnabled === false ? ":off" : f.defaultEnabled === true ? ":on" : "");
 
 describe("Automações por secções", () => {
-  it("nada muda no comportamento: os mesmos nomes, pela mesma ordem, com as mesmas omissões", () => {
-    // Um interruptor novo (ex.: o ramo feat/central-numeros-3a) obriga a atualizar esta lista.
-    expect(AUTOMATION_FLAGS.map(sig)).toEqual(BEFORE);
+  it("nada muda no comportamento: nenhum nome antigo desapareceu nem mudou de omissão, e a ordem relativa é a mesma", () => {
+    // Interruptores novos (ex.: ramos paralelos como feat/central-numeros-3a) não partem isto:
+    // só se comparam os nomes que existem dos dois lados.
+    const byName = new Map(AUTOMATION_FLAGS.map((f) => [f.name, sig(f)]));
+    const name = (x: string) => x.split(":")[0];
+    const missing = BEFORE.filter((b) => !byName.has(name(b)));
+    expect(missing).toEqual([]);
+    expect(BEFORE.map((b) => byName.get(name(b)))).toEqual(BEFORE);
+    const oldNames = new Set(BEFORE.map(name));
+    expect(AUTOMATION_FLAGS.map((f) => f.name).filter((n) => oldNames.has(n))).toEqual(BEFORE.map(name));
   });
 
   it("todos os interruptores têm uma secção válida", () => {
@@ -56,10 +64,52 @@ describe("Automações por secções", () => {
     expect(new Set(AUTOMATION_SECTIONS.map((s) => s.label)).size).toBe(AUTOMATION_SECTIONS.length);
   });
 
-  it("a secção IA é exatamente a dos interruptores group: \"ia\" e começa no interruptor geral", () => {
+  it("secção IA: o interruptor geral em primeiro e os do assistente/Multis; o group \"ia\" não mudou", () => {
     const ia = AUTOMATION_FLAGS.filter((f) => f.section === "ia").map((f) => f.name);
-    expect(ia).toEqual(AUTOMATION_FLAGS.filter((f) => f.group === "ia").map((f) => f.name));
     expect(ia[0]).toBe("AI_ENABLED");
+    for (const n of ["AI_ASSISTANT", "AI_ASSISTANT_SMART", "MPV", "AI_ASSISTANT_MEMORY"]) expect(ia, n).toContain(n);
+    // Na secção IA só há interruptores de IA.
+    for (const f of AUTOMATION_FLAGS.filter((x) => x.section === "ia")) expect(f.group, f.name).toBe("ia");
+    // O group "ia" continua nos mesmos 42 (o código e os testes usam-no).
+    expect(AUTOMATION_FLAGS.filter((f) => f.group === "ia").length).toBe(42);
+  });
+
+  it("o tema manda: os de IA vão para a secção do assunto", () => {
+    const sec = (n: string) => AUTOMATION_FLAGS.find((f) => f.name === n)?.section;
+    for (const n of ["AI_WHATSAPP_ASSIST", "AI_WHATSAPP_TRIAGE", "WA_TRIAGE_SKIP_STAFF", "OPS_PRESENCE_WHATSAPP"]) expect(sec(n), n).toBe("whatsapp");
+    for (const n of ["AI_AVAILABILITY_CLASSIFY", "AI_LEAD_SCORING"]) expect(sec(n), n).toBe("extras");
+    for (const n of ["AI_COMPLAINT_TRIAGE", "AI_MAIL_COMPLAINTS", "AI_REVIEW_DRAFTS", "AI_REVIEW_AUTO_DRAFTS"]) expect(sec(n), n).toBe("criticas");
+    for (const n of ["AI_HR_AUTOFILL", "AI_HR_EMAIL_ATTACHMENTS"]) expect(sec(n), n).toBe("rh");
+    for (const n of ["AI_HANDOVER_SUMMARY", "AI_HANDOVER_REPEATS", "AI_OPS_BRIEFING", "AI_ANOMALY_EXPLAIN", "AI_RADIO"]) expect(sec(n), n).toBe("operacao");
+    for (const n of ["AI_QUIZ", "AI_QUIZ_LIVE", "AI_KB_FAQ", "AI_TRAINING_TUTOR"]) expect(sec(n), n).toBe("formacao");
+    expect(sec("AI_CRM_IDENTITY")).toBe("clientes");
+    expect(sec("AI_EXPENSE_OCR")).toBe("caixa");
+    for (const f of AUTOMATION_FLAGS) {
+      if (f.name.startsWith("AI_MAIL_") && f.name !== "AI_MAIL_COMPLAINTS") expect(f.section, f.name).toBe("email");
+    }
+  });
+
+  it("dependência do interruptor geral da IA: só os que são a flag de uma funcionalidade em AI_FEATURES", () => {
+    const featureFlags = new Set(Object.values(AI_FEATURES).map((f) => f.flag).filter(Boolean));
+    for (const f of AUTOMATION_FLAGS) expect(flagNeedsAiMaster(f.name), f.name).toBe(featureFlags.has(f.name as never) && f.name !== "AI_ENABLED");
+    expect(flagNeedsAiMaster("AI_ENABLED")).toBe(false);
+    expect(flagNeedsAiMaster("AI_ASSISTANT_MEMORY")).toBe(false); // grava sem IA
+    expect(flagNeedsAiMaster("AI_WHATSAPP_TRIAGE")).toBe(true);
+  });
+
+  it("nota do cabeçalho: IA desligada no geral, Central sem receção, nada quando está tudo ligado", () => {
+    const groups = groupFlagsBySection(AUTOMATION_FLAGS);
+    const g = (k: string) => groups.find((x) => x.key === k)!.flags;
+    const state = (off: string[]) => (n: string) => !off.includes(n);
+    expect(automationSectionNote("ia", g("ia"), state(["AI_ENABLED"]))).toBe("desligada pelo interruptor geral");
+    expect(automationSectionNote("whatsapp", g("whatsapp"), state(["AI_ENABLED"]))).toBe("os de IA estão desligados pelo interruptor geral");
+    expect(automationSectionNote("caixa", g("caixa"), state(["AI_ENABLED"]))).toBe("os de IA estão desligados pelo interruptor geral");
+    // Secção sem interruptores de IA: nada.
+    expect(automationSectionNote("contas", g("contas"), state(["AI_ENABLED"]))).toBeNull();
+    expect(automationSectionNote("central", g("central"), state(["CENTRAL_ONENET"]))).toMatch(/não chegam chamadas novas/);
+    for (const s of groups) expect(automationSectionNote(s.key, s.flags, state([])), s.key).toBeNull();
+    // Sem dados (a carregar): nada.
+    expect(automationSectionNote("ia", g("ia"), () => undefined)).toBeNull();
   });
 
   it("os da Central, do WhatsApp e da Caixa estão na secção certa", () => {
@@ -94,6 +144,11 @@ describe("Automações por secções", () => {
     ]);
   });
 
+  it("Multis → Perguntas que falharam abre a secção IA", () => {
+    const src = readFileSync(path.resolve(__dirname, "../client/src/pages/MultisFalhasPage.tsx"), "utf8");
+    expect(src).toContain('href="/definicoes?tab=automacoes&abrir=ia"');
+  });
+
   it("a ajuda (Definições → Automações) nomeia todas as secções", () => {
     const doc = readFileSync(path.resolve(__dirname, "../docs/ajuda/definicoes.md"), "utf8");
     const sec = doc.slice(doc.indexOf("## Automações"), doc.indexOf("## Integrações"));
@@ -104,7 +159,14 @@ describe("Automações por secções", () => {
     const src = readFileSync(path.resolve(__dirname, "../client/src/pages/DefinicoesPage.tsx"), "utf8");
     const card = src.slice(src.indexOf("function AutomationsCard()"), src.indexOf("// ─── Integrações"));
     expect(card).toContain("groupFlagsBySection(q.data ?? [])");
-    expect(card).toContain('<Accordion type="multiple" defaultValue={[]}>');
+    expect(card).toContain('<Accordion type="multiple" value={open} onValueChange={setOpen}>');
+    // Começam fechadas, salvo a secção pedida no link (?abrir=ia).
+    expect(card).toContain('get("abrir")');
+    expect(card).toContain("return v ? [v] : [];");
+    // Etiqueta "IA" nos de IA fora da secção IA, e o "Parado" com o geral desligado.
+    expect(card).toContain('f.group === "ia" && s.key !== "ia"');
+    expect(card).toContain("aiOff && flagNeedsAiMaster(f.name)");
+    expect(card).toContain("automationSectionNote(s.key, s.flags, effectiveOf)");
     expect(card).toContain("de {s.flags.length} ligados");
     // O bloco de cada interruptor continua lá: Switch, "Seguir o servidor", origem, euVertex, CONFLICT.
     for (const bit of ["<Switch", "Seguir o servidor", "flagSource(f,", "f.euVertex", '"CONFLICT"', "/multis/falhas", "!!f.superAdminOnly && !isSuperAdmin"]) {

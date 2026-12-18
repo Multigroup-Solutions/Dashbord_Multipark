@@ -25,7 +25,7 @@ Casos de clientes insatisfeitos (danos, sujidade, atraso, cobrança, staff…).
   - **pouca certeza** → nada.
 - A conversa vai para a caixa **Reclamações** da Comunicação, **por ler**.
 - Nunca para emails internos (salvo o backoffice a reencaminhar a queixa de um cliente), automáticos, envios em massa nem avisos de avaliações.
-- **Parceiros** (agência, hotel, comparador — contacto das Parcerias) que escrevem em nome de um cliente: só com o interruptor **"IA: reclamações e perdidos que um parceiro manda em nome de um cliente abrem o caso"** (Definições → Automações; **desligado** por omissão). Ligado, a reclamação nasce sempre **"Por confirmar (IA)"** e o email do parceiro **não fica** como o do cliente (nunca junta reclamações de clientes diferentes da mesma agência) — confirma quem é o cliente. Desligado, o email de um parceiro nunca abre reclamação.
+- **Parceiros** (agência, hotel, comparador — contacto das Parcerias) que escrevem em nome de um cliente: só com o interruptor **"IA: reclamações e perdidos que um parceiro manda em nome de um cliente abrem o caso"** (Definições → Automações → Email e notificações; **desligado** por omissão). Ligado, a reclamação nasce sempre **"Por confirmar (IA)"** e o email do parceiro **não fica** como o do cliente (nunca junta reclamações de clientes diferentes da mesma agência) — confirma quem é o cliente. Desligado, o email de um parceiro nunca abre reclamação.
 - Quando a IA diz que há uma queixa **em qualquer parte** do email (mesmo de passagem, dentro de outro pedido), a reclamação abre pelo menos **"Por confirmar (IA)"**, mesmo que a certeza seja baixa.
 - Um email só em HTML (sem texto simples) é lido pelo texto do HTML — não só pelas primeiras linhas.
 - **Nunca responde ao cliente**: sem aviso de receção, sem resposta. O aviso no sino vai à equipa como numa reclamação nova ("Reclamação por confirmar (IA)" quando é o caso).
@@ -35,7 +35,7 @@ Casos de clientes insatisfeitos (danos, sujidade, atraso, cobrança, staff…).
 - As sugestões antigas **Parecem reclamações** (de antes de 14 out 2026, ou quando não se conseguiu confirmar se o remetente é um parceiro) continuam no topo, com **Criar reclamação** e **Não é reclamação**.
 - Se a criação falhar (Gmail ou base de dados em baixo), fica em **Parecem reclamações** como **Falhou ao criar** com **Tentar de novo**; o sistema também volta a tentar sozinho.
 - **As que já estão nas caixas**: com o interruptor **"IA: rever os emails que já estão nas caixas"** (desligado por omissão) a IA passa também pelos emails dos últimos 30 dias ainda sem caso.
-- Interruptor: Definições → Automações → **"IA: reclamações que chegam a outras caixas vão para as Reclamações"** (ligado). Precisa de **"IA: separar emails e WhatsApp pelas caixas"** ligado (é a mesma leitura da IA). As certezas estão em Definições → Parâmetros → IA (**ai.mailComplaints**: 0,85 para confirmada, 0,5 para "Por confirmar"). Desligado: deixa de criar.
+- Interruptor: Definições → Automações → **Reclamações e críticas** → **"IA: reclamações que chegam a outras caixas vão para as Reclamações"** (ligado). Precisa de **"IA: separar emails e WhatsApp pelas caixas"** (secção **Email e notificações**) ligado (é a mesma leitura da IA). As certezas estão em Definições → Parâmetros → IA (**ai.mailComplaints**: 0,85 para confirmada, 0,5 para "Por confirmar"). Desligado: deixa de criar.
 - Para ver se a IA está a apanhar as reclamações: Definições → Comunicação → **Testar a triagem** (super admin). A meta é mais de 90 % em cada um dos três conjuntos de exemplo.
 
 **Filtros**

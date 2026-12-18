@@ -67,7 +67,7 @@ Formação obrigatória, vídeos, manuais, FAQs, quiz e exames de carreira.
   - **Perguntas fixas** (antes "Gerir perguntas") ficam de **reserva**, para quando a IA falha ou está desligada; continuas a criar, editar, publicar e arquivar.
   - **Perguntas feitas pela IA** mostra as últimas 40 da tua cidade, só de jogos já acabados, com a certa, a fonte e se a pessoa acertou. As que saíram de documentos que tu não podes ver (papéis ou cidades marcados) ficam escondidas.
   - **Guardar nas fixas** copia uma boa para as perguntas fixas como rascunho. Se a pergunta saiu de um **documento restrito** (aparece "Documento restrito"), a app avisa que as perguntas fixas, depois de publicadas, são vistas por toda a gente e pede confirmação. Uma pergunta que já está nas fixas não é copiada outra vez.
-  - Interruptor **IA: quiz novo em cada jogo** em Definições → Automações (ligado).
+  - Interruptor **IA: quiz novo em cada jogo** em Definições → Automações → Formação (ligado).
 - **FAQs da base de conhecimento** (quem gere a formação, separador **FAQs**):
   - **Gerar agora** escolhe 2 ou 3 documentos da base de conhecimento (primeiro os atualizados há pouco e os que ainda não deram FAQ) e a IA escreve até 3 FAQs novas, com resposta curta e a ligação ao documento. Entram logo publicadas, marcadas **IA**.
   - Só usa documentos que **todos** podem ver (sem papéis nem cidades marcados) e nunca a ajuda da app.
@@ -76,5 +76,5 @@ Formação obrigatória, vídeos, manuais, FAQs, quiz e exames de carreira.
   - O cartão diz se o semanal está ligado e o que aconteceu da última vez.
   - **Gerar agora** pode ser usado no máximo 3 vezes por hora e 8 por dia (para toda a gente junta). Corre uma geração de cada vez: se a semanal ou outra pessoa já estiver a gerar, aparece "já há uma geração a correr" — tenta daqui a um minuto.
 - **Arquivar** (antes "Eliminar") vídeos, manuais, FAQs, perguntas e percursos tira-os das listas, mas nada se apaga. Um vídeo ou manual arquivado deixa de contar nos percursos, por isso ninguém fica preso por ele.
-- O **tutor IA** responde a partir dos manuais e pode ser desligado em Definições → Automações. O mesmo interruptor liga as sugestões da IA em **Procurar formação**.
+- O **tutor IA** responde a partir dos manuais e pode ser desligado em Definições → Automações → Formação. O mesmo interruptor liga as sugestões da IA em **Procurar formação**.
 - Os lembretes por email respeitam o **Não enviar email** da ficha.

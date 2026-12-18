@@ -11,7 +11,8 @@ custos, interruptores) está em [`docs/ia.md`](ia.md).
 **Regras comuns**
 - Todas as chamadas passam por `runAi` (`server/_core/ai/run.ts`): interruptor
   geral `AI_ENABLED` + o interruptor da funcionalidade (Definições →
-  Automações → *Inteligência artificial*) + orçamento mensal.
+  Automações: o geral na secção *Inteligência artificial*, os outros na
+  secção do assunto, com a etiqueta "IA") + orçamento mensal.
 - As automações usam `tryAi` (`server/aiOps/aiCall.ts`): tapa os dados pessoais
   (`redactPii`) e nunca rebenta — sem IA fica um texto fixo feito no código.
 - Os números vêm sempre do SQL/código; a IA só escreve o texto (briefing,
