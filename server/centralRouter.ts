@@ -123,6 +123,7 @@ async function linesCall<T>(work: (lines: typeof import("./centralLines"), db: D
 const log = (userId: number, details: string, entityId?: number) => logActivity({ userId, action: "update", entity: "central_lines", entityId, details: details.slice(0, 500) }).catch(() => null);
 const importOptions = z.object({
   confirmMoves: z.boolean().default(false), confirmConflicts: z.boolean().default(false), deactivateMissing: z.boolean().default(false),
+  confirmPhoneChanges: z.boolean().default(false),
   expectedUsers: z.number().int().min(0).max(1000).nullish(),
 });
 const LINE_KIND = z.enum(["pessoa", "mesa", "pda", "portao", "fila", "marca", "outra"]);
@@ -373,7 +374,11 @@ export const centralRouter = router({
   /** As linhas com os números, as últimas operações (com desfazer) e quantas chaves antigas há. */
   onenetLines: superOnly.query(() => linesCall(async (lines, db) => {
     const d = db as any;
-    const [list, operations, oldKeys] = await Promise.all([lines.listLines(d), lines.listOperations(d), lines.countOldKeys(d)]);
+    // a contagem das chaves antigas falha sozinha: o ecrã abre na mesma, sem o aviso
+    const [list, operations, oldKeys] = await Promise.all([lines.listLines(d), lines.listOperations(d), lines.countOldKeys(d).catch((e: unknown) => {
+      console.warn("[central-linhas] chaves antigas por contar:", (e as { code?: string })?.code ?? "erro");
+      return null;
+    })]);
     return { ...list, operations, oldKeys };
   })),
   /** As fichas que se podem ligar a uma linha: só id e nome. */
@@ -460,7 +465,7 @@ export const centralRouter = router({
   /** "Corrigir chaves antigas" ("+" e 8 algarismos), com cópia para desfazer. */
   onenetOldKeysFix: superOnly.mutation(({ ctx }) => linesCall(async (lines, db) => {
     const r = await lines.fixOldKeys(db as any, ctx.user.id);
-    await log(ctx.user.id, `Central: chaves antigas corrigidas (operação #${r.id}: ${r.fixed.calls} chamadas, ${r.fixed.numbers} números, ${r.fixed.people} pessoas; ${r.kept.length} ficaram)`, r.id);
+    await log(ctx.user.id, `Central: chaves antigas corrigidas (operação #${r.id}: ${r.fixed.calls} chamadas, ${r.fixed.numbers} números, ${r.fixed.people} pessoas; ${r.kept.length} ficaram; faltam ${r.remaining})`, r.id);
     return r;
   })),
 

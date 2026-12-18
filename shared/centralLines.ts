@@ -245,7 +245,8 @@ export interface NumberState {
 /** Uma linha nova ainda sem id: "n1", "n2"… */
 export type LineRef = number | string;
 
-export interface ImportOptions { confirmMoves: boolean; confirmConflicts: boolean; deactivateMissing: boolean; expectedUsers?: number | null }
+/** `confirmPhoneChanges`: aceitar que um curto passe a ter outro número público (mudou de pessoa). Sem isso fica em conflito. */
+export interface ImportOptions { confirmMoves: boolean; confirmConflicts: boolean; deactivateMissing: boolean; confirmPhoneChanges?: boolean; expectedUsers?: number | null }
 export interface ImportPlan {
   section: PortalSection;
   newLines: Array<{ ref: string; oneNetName: string; displayName: string; kind: LineKind; city: LineCity | null }>;
@@ -256,9 +257,13 @@ export interface ImportPlan {
   moves: Array<{ numberId: number; shortCode: string; fromLineId: number; to: string; applied: boolean }>;
   conflicts: Array<{ shortCode: string; withNumberId: number; withShortCode: string; withLineId: number; reason: string; applied: boolean }>;
   missing: Array<{ numberId: number; lineId: number; shortCode: string; applied: boolean }>;
+  /** O mesmo curto com outro número público (antes → depois). Aplicado: o número antigo fica inativo e entra um novo na linha do grupo. */
+  phoneChanges: Array<{ numberId: number; shortCode: string; lineId: number; from: string | null; to: string | null; applied: boolean }>;
+  /** Linhas que mudam de nome (antes → depois). */
+  renames: Array<{ lineId: number; from: string; to: string }>;
   /** Chaves que deixam de ser nossas (desativadas): as perdidas delas voltam a contar. */
   keysOff: string[];
-  counts: { rows: number; groups: number; newLines: number; newNumbers: number; changed: number; same: number; moves: number; conflicts: number; missing: number };
+  counts: { rows: number; groups: number; newLines: number; newNumbers: number; changed: number; same: number; moves: number; conflicts: number; missing: number; phoneChanges: number };
   warnings: string[];
   /** Não se pode aplicar, e porquê. */
   blocked: string | null;
@@ -271,7 +276,9 @@ const shownName = (g: PortalGroup) => (g.generic ? LINE_NO_NAME : cleanDisplayNa
 /**
  * O que uma colagem muda na lista. A identidade de um número é a sua chave
  * curta (e a pública): um número que já existe fica na linha onde está, salvo
- * confirmação; o que foi separado ou junto à mão nunca muda. Os números manuais
+ * confirmação; o que foi separado ou junto à mão nunca muda. O curto sozinho não
+ * decide: o mesmo curto com outro número público é "mudou de pessoa" e fica em
+ * conflito, salvo confirmação. Um grupo com conflitos não muda o nome da linha. Os números manuais
  * nunca "deixam de vir". O nome, o tipo e a cidade só se escrevem se a origem
  * ainda for o portal; o colaborador e o "quem usa" nunca. PURA.
  */
@@ -281,8 +288,8 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
   const byShort = new Map(active.map((n) => [n.shortKey, n]));
   const byPublic = new Map(active.filter((n) => n.publicKey).map((n) => [n.publicKey!, n]));
   const plan: ImportPlan = {
-    section, newLines: [], lineUpdates: [], newNumbers: [], numberUpdates: [], moves: [], conflicts: [], missing: [], keysOff: [],
-    counts: { rows: parsed.length, groups: 0, newLines: 0, newNumbers: 0, changed: 0, same: 0, moves: 0, conflicts: 0, missing: 0 }, warnings: [], blocked: null,
+    section, newLines: [], lineUpdates: [], newNumbers: [], numberUpdates: [], moves: [], conflicts: [], missing: [], phoneChanges: [], renames: [], keysOff: [],
+    counts: { rows: parsed.length, groups: 0, newLines: 0, newNumbers: 0, changed: 0, same: 0, moves: 0, conflicts: 0, missing: 0, phoneChanges: 0 }, warnings: [], blocked: null,
   };
   const matched = new Set<number>();
   const takenOff = new Set<number>();
@@ -306,13 +313,24 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
 
   for (const g of groups) {
     // 1. Que número já existe para cada linha colada
-    const found: Array<{ row: ParsedPortalRow; existing: NumberState | null; skip: boolean }> = [];
+    const found: Array<{ row: ParsedPortalRow; existing: NumberState | null; skip: boolean; person: boolean }> = [];
+    let conflicted = false;
     for (const row of g.rows) {
       let existing = byShort.get(row.shortKey) ?? (row.publicKey ? byPublic.get(row.publicKey) ?? null : null);
       if (existing && existing.shortKey !== row.shortKey && existing.publicKey !== row.publicKey) existing = null;
       if (existing && existing.source === "manual") {
         plan.conflicts.push({ shortCode: row.shortCode, withNumberId: existing.id, withShortCode: existing.shortCode, withLineId: existing.lineId, reason: "Já existe como número escrito à mão.", applied: opts.confirmConflicts });
-        if (!opts.confirmConflicts) { matched.add(existing.id); found.push({ row, existing, skip: true }); continue; }
+        if (!opts.confirmConflicts) { matched.add(existing.id); found.push({ row, existing, skip: true, person: false }); conflicted = true; continue; }
+      }
+      // O mesmo curto com outro número público: mudou de pessoa (ou trocaram curtos). Nunca muda em silêncio.
+      let person = false;
+      if (existing && existing.shortKey === row.shortKey && N(existing.publicKey) !== row.publicKey) {
+        plan.phoneChanges.push({ numberId: existing.id, shortCode: row.shortCode, lineId: existing.lineId, from: existing.publicNumber, to: row.publicNumber, applied: !!opts.confirmPhoneChanges });
+        if (!opts.confirmPhoneChanges) {
+          plan.conflicts.push({ shortCode: row.shortCode, withNumberId: existing.id, withShortCode: existing.shortCode, withLineId: existing.lineId, reason: "O mesmo curto tem agora outro número público: mudou de pessoa?", applied: false });
+          matched.add(existing.id); found.push({ row, existing, skip: true, person: false }); conflicted = true; continue;
+        }
+        person = true;
       }
       if (!existing) {
         // um número que a importação desativou e voltou a vir: reativa-se (os desativados à mão não)
@@ -320,12 +338,12 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
         if (back && !lineOfKey.has(back.shortKey) && !(back.publicKey && lineOfKey.has(back.publicKey))) existing = back;
       }
       if (existing) matched.add(existing.id);
-      found.push({ row, existing: existing ?? null, skip: false });
+      found.push({ row, existing: existing ?? null, skip: false, person });
     }
     // 2. A linha do grupo: a do 1.º número que já existe (e não foi mudado à mão); senão a do mesmo nome; senão uma nova
     let target: LineRef | null = null;
     for (const f of found) {
-      if (f.skip || !f.existing || f.existing.lineManual) continue;
+      if (f.skip || f.person || !f.existing || f.existing.lineManual) continue;
       if (!claimed.has(f.existing.lineId) && lineById.has(f.existing.lineId)) { target = f.existing.lineId; break; }
     }
     if (target === null && !g.generic) {
@@ -333,24 +351,12 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
       if (same.length === 1) target = same[0].id;
       else if (same.length > 1) plan.warnings.push(`Há ${same.length} linhas com o nome "${cleanDisplayName(g.name)}": os números novos ficam numa linha nova.`);
     }
-    const needsLine = found.some((f) => !f.skip && (!f.existing || (!f.existing.lineManual && f.existing.lineId !== target)));
+    const needsLine = found.some((f) => !f.skip && (!f.existing || f.person || (!f.existing.lineManual && f.existing.lineId !== target)));
     if (target === null && needsLine) {
       target = `n${++fresh}`;
       plan.newLines.push({ ref: target, oneNetName: g.name, displayName: shownName(g), kind: guessLineKind(g.name, section), city: guessLineCity(g.name) });
     }
     if (target !== null) claimed.add(target);
-    if (typeof target === "number") {
-      const l = lineById.get(target)!;
-      const set: ImportPlan["lineUpdates"][number]["set"] = {};
-      if (l.oneNetName !== g.name) set.oneNetName = g.name;
-      if (l.nameSource === "portal" && l.displayName !== shownName(g)) set.displayName = shownName(g);
-      if (l.kindSource === "portal") {
-        const kind = guessLineKind(g.name, section), city = guessLineCity(g.name);
-        if (l.kind !== kind) set.kind = kind;
-        if (l.city !== city) set.city = city;
-      }
-      if (Object.keys(set).length) plan.lineUpdates.push({ id: l.id, version: l.version, set });
-    }
     if (g.rows.length > 3 && !g.generic) plan.warnings.push(`"${cleanDisplayName(g.name)}" tem ${g.rows.length} números com o mesmo nome: confirma que é uma só linha.`);
 
     // 3. Cada número
@@ -358,7 +364,7 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
       if (f.skip) continue;
       const { row, existing } = f;
       // a mesma chave noutra linha (ex.: o curto de um é o número público de outro)
-      const dest: LineRef = existing && (existing.lineManual || (existing.lineId !== target && !opts.confirmMoves)) ? existing.lineId : target!;
+      const dest: LineRef = existing && !f.person && (existing.lineManual || (existing.lineId !== target && !opts.confirmMoves)) ? existing.lineId : target!;
       let blockedRow = false;
       for (const k of [row.shortKey, row.publicKey]) {
         if (!k) continue;
@@ -374,7 +380,23 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
           for (const ok of [other.shortKey, other.publicKey]) if (ok) { lineOfKey.delete(ok); plan.keysOff.push(ok); }
         }
       }
-      if (blockedRow) { if (existing) matched.add(existing.id); continue; }
+      if (blockedRow) { if (existing) matched.add(existing.id); conflicted = true; continue; }
+      if (existing && f.person) {
+        // mudou de pessoa (confirmado): o número antigo fica inativo e entra um novo na linha do grupo
+        if (!takenOff.has(existing.id)) {
+          takenOff.add(existing.id);
+          Object.assign(updateOf(existing).set, { active: false, offBy: "importacao" });
+          for (const k of [existing.shortKey, existing.publicKey]) {
+            if (!k) continue;
+            if (lineOfKey.get(k)?.numberId === existing.id) lineOfKey.delete(k);
+            if (k !== row.shortKey && k !== row.publicKey) plan.keysOff.push(k);
+          }
+        }
+        plan.newNumbers.push({ lineRef: dest, device: row.device, shortCode: row.shortCode, shortKey: row.shortKey, publicNumber: row.publicNumber, publicKey: row.publicKey, ambiguous: row.ambiguous, section });
+        for (const k of [row.shortKey, row.publicKey]) if (k) lineOfKey.set(k, { lineId: dest, numberId: null });
+        plan.counts.changed += 1;
+        continue;
+      }
       if (!existing) {
         plan.newNumbers.push({ lineRef: dest, device: row.device, shortCode: row.shortCode, shortKey: row.shortKey, publicNumber: row.publicNumber, publicKey: row.publicKey, ambiguous: row.ambiguous, section });
         for (const k of [row.shortKey, row.publicKey]) if (k) lineOfKey.set(k, { lineId: dest, numberId: null });
@@ -400,8 +422,24 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
       if (changed) plan.counts.changed += 1; else plan.counts.same += 1;
       for (const k of [row.shortKey, row.publicKey]) if (k) lineOfKey.set(k, { lineId: set.lineRef ?? existing.lineId, numberId: existing.id });
     }
+    // 4. O nome da linha: só se nenhum número do grupo ficou em conflito
+    if (typeof target === "number" && !conflicted) {
+      const l = lineById.get(target)!;
+      const set: ImportPlan["lineUpdates"][number]["set"] = {};
+      if (l.oneNetName !== g.name) set.oneNetName = g.name;
+      if (l.nameSource === "portal" && l.displayName !== shownName(g)) set.displayName = shownName(g);
+      if (l.kindSource === "portal") {
+        const kind = guessLineKind(g.name, section), city = guessLineCity(g.name);
+        if (l.kind !== kind) set.kind = kind;
+        if (l.city !== city) set.city = city;
+      }
+      if (set.displayName) plan.renames.push({ lineId: l.id, from: l.displayName, to: set.displayName });
+      if (Object.keys(set).length) plan.lineUpdates.push({ id: l.id, version: l.version, set });
+    } else if (typeof target === "number" && conflicted && lineById.get(target)!.oneNetName !== g.name) {
+      plan.warnings.push(`"${cleanDisplayName(g.name)}" tem números em conflito: o nome da linha #${target} fica como está.`);
+    }
   }
-  // 4. Deixaram de vir: só os do portal desta secção (os manuais nunca)
+  // 5. Deixaram de vir: só os do portal desta secção (os manuais nunca)
   const sectionActive = active.filter((n) => n.source === "portal" && n.section === section);
   for (const n of sectionActive) {
     if (matched.has(n.id) || takenOff.has(n.id)) continue;
@@ -415,7 +453,7 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
     for (const m of plan.missing) {
       const n = active.find((x) => x.id === m.numberId)!;
       Object.assign(updateOf(n).set, { active: false, offBy: "importacao" });
-      for (const k of [n.shortKey, n.publicKey]) if (k) plan.keysOff.push(k);
+      for (const k of [n.shortKey, n.publicKey]) if (k) { plan.keysOff.push(k); if (lineOfKey.get(k)?.numberId === n.id) lineOfKey.delete(k); }
     }
   }
   plan.numberUpdates = [...numUpdate.values()].filter((u) => Object.keys(u.set).length).sort((a, b) => a.id - b.id);
@@ -424,11 +462,13 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
   plan.counts.moves = plan.moves.length;
   plan.counts.conflicts = plan.conflicts.length;
   plan.counts.missing = plan.missing.length;
+  plan.counts.phoneChanges = plan.phoneChanges.length;
   if (opts.expectedUsers != null && section === "utilizadores") {
     const named = groups.filter((g) => !g.generic).length;
     if (named !== opts.expectedUsers) plan.warnings.push(`Disseste ${opts.expectedUsers} utilizadores com nome, e a colagem dá ${named} linhas com nome. Vê os agrupamentos antes de aplicar.`);
   }
-  plan.keysOff = [...new Set(plan.keysOff)].sort();
+  // só as que deixam mesmo de ser nossas (uma chave que passa para um número novo continua nossa)
+  plan.keysOff = [...new Set(plan.keysOff)].filter((k) => !lineOfKey.has(k)).sort();
   return plan;
 }
 

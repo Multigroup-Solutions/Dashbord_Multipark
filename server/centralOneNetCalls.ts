@@ -361,6 +361,17 @@ export async function listMissed(db: Db, targets: Targets, handled: boolean, now
     truncated: rows.length > MISSED_LIMIT,
   };
 }
+/**
+ * Quantas perdidas por tratar vêm destes telefones, com as regras do separador
+ * (fora as já tratadas, as atendidas noutro número e as já devolvidas). Para a
+ * pré-visualização da importação: as que voltariam a contar.
+ */
+export async function missedFromPhones(db: Db, phones: readonly string[], now = Date.now()): Promise<number> {
+  if (!phones.length) return 0;
+  const r = rowsOf(await db.execute(sql`SELECT /*+ MAX_EXECUTION_TIME(5000) */ COUNT(*) AS n FROM central_onenet_calls c
+      WHERE ${missedWhere(null, false, now, NOT_OURS)} AND c.remoteE164 IN (${inList(phones)})`))[0];
+  return Number(r?.n ?? 0);
+}
 /** Os números de telefone com perdidas por tratar, sem mais nada (a contagem do separador). */
 export async function missedPhones(db: Db, targets: Targets, now = Date.now(), ours: OurRemote = NOT_OURS): Promise<Array<{ remoteRaw: string | null; remoteE164: string | null }>> {
   if (targets?.length === 0) return [];

@@ -15,13 +15,13 @@
  */
 import { createHash, createHmac } from "node:crypto";
 import { sql, type SQL } from "drizzle-orm";
-import { centralErrCode, inList, rowsOf, type Db } from "./centralOneNetCalls";
+import { centralErrCode, inList, missedFromPhones, rowsOf, type Db } from "./centralOneNetCalls";
 import { ENV } from "./_core/env";
 import {
   OLD_SHORT_NOTE, crossLineKeys, holderError, isShowableShortCode, parseOldShortCodes, parsePortalTable, planImport, resolveLineLabel,
   type ImportOptions, type ImportPlan, type LineCity, type LineDevice, type LineHolder, type LineKind, type LineState, type NumberState, type PortalSection, type ValueSource,
 } from "../shared/centralLines";
-import { CENTRAL_MISSED_DAYS, centralTargetKey } from "../shared/centralPhoneCalls";
+import { centralTargetKey, readCentralNumber } from "../shared/centralPhoneCalls";
 
 const utc = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
 const affected = (res: unknown): number => Number((Array.isArray(res) ? res[0] : res as any)?.affectedRows ?? 0);
@@ -125,14 +125,15 @@ export function opaqueTarget(key: string): string {
 export interface TargetView { id: string; code: string | null; name: string | null; probable: boolean }
 /**
  * Um número da central como se mostra. Super admin: a chave toda. Os outros:
- * o curto (até 8 algarismos) ou nada, e uma marca opaca quando a chave é um
- * telefone; nunca o telefone de um número nosso.
+ * o curto (até 8 algarismos) ou nada, e uma marca opaca quando a chave não é
+ * só um curto (um telefone, ou um texto que a Vodafone mandou); nunca o
+ * telefone de um número nosso.
  */
 export function targetView(book: LineBook, key: string, superAdmin: boolean): TargetView {
   const label = lineLabel(book, key);
   const base = { name: label?.name ?? null, probable: label?.probable ?? false };
   if (superAdmin) return { id: key, code: key, ...base };
-  if (!key.startsWith("+")) return { id: key, code: key, ...base };
+  if (isShowableShortCode(key)) return { id: key, code: key, ...base };
   const entry = book.entries.get(key);
   return { id: opaqueTarget(key), code: entry && isShowableShortCode(entry.shortCode) ? entry.shortCode : null, ...base };
 }
@@ -305,6 +306,7 @@ export async function undoOperation(db: Db, userId: number, id: number, kind: Op
     if (!affected(claimed)) throw new CentralLinesConflict("Essa operação já foi desfeita.");
     const opId = await openOperation(tx, "desfazer", op.section == null ? null : String(op.section), userId, at, `Desfazer a operação #${id}`, id);
     const inverse = await restore(tx, changes, userId, at);
+    await assertNoCrossLineKeys(tx);
     await closeOperation(tx, opId, inverse, { changes: inverse.length });
     return { undone: inverse.length };
   });
@@ -312,14 +314,9 @@ export async function undoOperation(db: Db, userId: number, id: number, kind: Op
 
 // ─── Importar do portal ─────────────────────────────────────────────────────
 
-/** Quantas perdidas dos últimos 30 dias voltariam a contar se estas chaves deixarem de ser nossas. */
+/** Quantas perdidas por tratar voltariam a contar se estas chaves deixarem de ser nossas (as regras do separador Perdidas). */
 async function missedBack(db: Db, keys: readonly string[], now: number): Promise<number> {
-  const phones = keys.filter((k) => k.startsWith("+"));
-  if (!phones.length) return 0;
-  const r = rowsOf(await db.execute(sql`SELECT /*+ MAX_EXECUTION_TIME(5000) */ COUNT(*) AS n FROM central_onenet_calls c
-      WHERE c.startedAt >= ${utc(now - CENTRAL_MISSED_DAYS * 86_400_000)} AND c.direction = 'in' AND c.connectedAt IS NULL AND (c.missedAt IS NOT NULL OR c.endedAt IS NOT NULL)
-        AND c.internal = 0 AND c.handledAt IS NULL AND c.remoteE164 IN (${inList(phones)})`))[0];
-  return Number(r?.n ?? 0);
+  return missedFromPhones(db, keys.filter((k) => k.startsWith("+")), now);
 }
 
 export interface ImportPreview {
@@ -536,6 +533,7 @@ export async function editNumber(db: Db, userId: number, e: NumberEdit, now = Da
     const before = pick(n as unknown as Rec, Object.keys(set));
     if ("active" in set) before.active = n.active ? 1 : 0;
     await updateVersioned(tx, "central_line_numbers", n.id, n.version, set, userId, at);
+    await assertNoCrossLineKeys(tx);
     return { operationId: await recordEdit(tx, userId, at, `Número ${n.shortCode}: ${Object.keys(set).join(", ")}`, [{ t: "number", id: n.id, before, after: set }]) };
   });
 }
@@ -560,6 +558,7 @@ export async function addManualNumber(db: Db, userId: number, a: { lineId: numbe
     const res = await tx.execute(sql`INSERT INTO central_line_numbers (lineId, device, shortCode, publicNumber, shortKey, publicKey, ambiguous, source, section, lineManual, note, active, importId, version, createdAt, createdById)
         VALUES (${l.id}, ${a.device}, ${code}, ${publicKey}, ${shortKey}, ${publicKey}, ${ambiguous}, 'manual', NULL, 0, ${a.note?.trim().slice(0, 80) || null}, 1, NULL, 0, ${at}, ${userId})`);
     const id = insertIdOf(res);
+    await assertNoCrossLineKeys(tx);
     await closeOperation(tx, opId, [{ t: "number", id, before: null, after: { lineId: l.id, device: a.device, shortCode: code, shortKey, publicKey, source: "manual", active: 1 } }], { changes: 1 });
     return { id, operationId: opId };
   });
@@ -579,7 +578,9 @@ export async function moveNumbers(db: Db, userId: number, m: { numbers: Array<{ 
   });
   const name = m.newLineName?.trim().slice(0, 80) ?? "";
   if (!m.toLineId && !name) throw new CentralLinesInvalid("Dá um nome à linha nova.");
-  if (m.toLineId && !state.lines.some((l) => l.id === m.toLineId)) throw new CentralLinesInvalid("Essa linha não existe.");
+  const toLine = m.toLineId ? state.lines.find((l) => l.id === m.toLineId) : null;
+  if (m.toLineId && !toLine) throw new CentralLinesInvalid("Essa linha não existe.");
+  if (toLine && !toLine.active) throw new CentralLinesInvalid("Essa linha está inativa: ativa-a primeiro, ou escolhe outra.");
   if (/\d{7,}/.test(name.replace(/[\s.]/g, ""))) throw new CentralLinesInvalid("O nome não leva telefones.");
   const at = utc(now);
   return inTx(db, async (tx) => {
@@ -610,6 +611,7 @@ export async function joinLines(db: Db, userId: number, j: { fromId: number; fro
   const state = await readState(db);
   const from = state.lines.find((l) => l.id === j.fromId), into = state.lines.find((l) => l.id === j.intoId);
   if (!from || !into) throw new CentralLinesInvalid("Essa linha não existe.");
+  if (!into.active) throw new CentralLinesInvalid("A linha que fica está inativa: ativa-a primeiro, ou junta ao contrário.");
   if (from.version !== j.fromVersion || into.version !== j.intoVersion) throw new CentralLinesConflict("Alguém mudou estas linhas entretanto. Volta a abrir e refaz.");
   if (from.employeeId != null && from.employeeId !== into.employeeId) throw new CentralLinesInvalid("As duas linhas têm colaboradores diferentes (ou só a que sai tem). Escolhe primeiro um: tira o colaborador da que sai.");
   const at = utc(now);
@@ -652,79 +654,112 @@ export async function useLineName(db: Db, userId: number, lineId: number, now = 
 /** A forma errada da leitura antiga: "+" seguido de exatamente 8 algarismos (um curto de computador). */
 const OLD_KEY = /^\+\d{8}$/;
 const LIKE_OLD = "+________";
+/** Quantos registos muda cada "Corrigir chaves antigas" (o ecrã repete enquanto faltarem). */
+export const OLD_KEYS_BATCH = 500;
+const OLD_KEYS_SCAN = 20_000;
 
 export interface OldKeysCount { calls: number; numbers: number; people: number }
-async function oldKeyRows(db: Db) {
-  const calls = rowsOf(await db.execute(sql`SELECT /*+ MAX_EXECUTION_TIME(8000) */ id, sessionId, target, remoteE164, internal FROM central_onenet_calls
-      WHERE target LIKE ${LIKE_OLD} OR remoteE164 LIKE ${LIKE_OLD} ORDER BY id LIMIT 20000`))
-    .filter((r) => OLD_KEY.test(String(r.target)) || OLD_KEY.test(String(r.remoteE164 ?? "")));
-  const numbers = rowsOf(await db.execute(sql`SELECT target, name FROM central_numbers WHERE target LIKE ${LIKE_OLD} LIMIT 5000`)).filter((r) => OLD_KEY.test(String(r.target)));
-  const people = rowsOf(await db.execute(sql`SELECT id, target, userId FROM central_number_people WHERE target LIKE ${LIKE_OLD} LIMIT 5000`)).filter((r) => OLD_KEY.test(String(r.target)));
-  return { calls, numbers, people };
+interface OldKeyWork {
+  calls: Array<{ id: number; set: Rec; before: Rec }>;
+  numbers: Array<{ from: string; to: string; passName: string | null }>;
+  people: Array<{ id: number; from: string; to: string }>;
+  kept: string[];
 }
-/** Quantas linhas ficaram com a chave antiga. Só conta, não muda nada. */
+/**
+ * O que a correção mudaria: a MESMA condição serve para contar e para corrigir.
+ * Quem ligou só passa a interno se o `remoteRaw` relido pela leitura nova der
+ * interno (ex.: " 50012345", com espaço, continua de fora). Os que ficam por
+ * colisão com a chave nova não contam.
+ */
+async function oldKeyWork(db: Db): Promise<OldKeyWork> {
+  const strip = (k: string) => k.slice(1);
+  const work: OldKeyWork = { calls: [], numbers: [], people: [], kept: [] };
+  const calls = rowsOf(await db.execute(sql`SELECT /*+ MAX_EXECUTION_TIME(8000) */ c.id, c.target, c.remoteRaw, c.remoteE164, c.internal,
+      (SELECT d.id FROM central_onenet_calls d WHERE d.sessionId = c.sessionId AND d.target = SUBSTRING(c.target, 2) LIMIT 1) AS clashId
+      FROM central_onenet_calls c WHERE c.target LIKE ${LIKE_OLD} OR c.remoteE164 LIKE ${LIKE_OLD} ORDER BY c.id LIMIT ${sql.raw(String(OLD_KEYS_SCAN))}`));
+  for (const c of calls) {
+    const set: Rec = {}, before: Rec = {};
+    const remote = String(c.remoteE164 ?? "");
+    if (OLD_KEY.test(remote)) {
+      if (readCentralNumber(c.remoteRaw).internal) { Object.assign(set, { remoteE164: null, internal: 1 }); Object.assign(before, { remoteE164: remote, internal: Number(c.internal) }); }
+      else work.kept.push(`chamada #${c.id}: o outro número não é interno pela leitura nova`);
+    }
+    const target = String(c.target);
+    if (OLD_KEY.test(target)) {
+      if (c.clashId != null) work.kept.push(`chamada #${c.id} (já existe a mesma com a chave nova: #${c.clashId})`);
+      else { set.target = strip(target); before.target = target; }
+    }
+    if (Object.keys(set).length) work.calls.push({ id: Number(c.id), set, before });
+  }
+  const numbers = rowsOf(await db.execute(sql`SELECT n.target, n.name, d.target AS clash, d.name AS clashName FROM central_numbers n
+      LEFT JOIN central_numbers d ON d.target = SUBSTRING(n.target, 2) WHERE n.target LIKE ${LIKE_OLD} LIMIT 5000`));
+  for (const n of numbers) {
+    const from = String(n.target);
+    if (!OLD_KEY.test(from)) continue;
+    if (n.clash == null) work.numbers.push({ from, to: strip(from), passName: null });
+    // já existe o número com a chave nova: só lhe passa o nome, se ele não tiver (depois disso já não conta)
+    else if (n.name && !n.clashName) work.numbers.push({ from, to: strip(from), passName: String(n.name) });
+    else work.kept.push(`número ${strip(from)} (já existe com a chave nova)`);
+  }
+  const people = rowsOf(await db.execute(sql`SELECT p.id, p.target, p.userId, d.id AS clash FROM central_number_people p
+      LEFT JOIN central_number_people d ON d.target = SUBSTRING(p.target, 2) AND d.userId = p.userId WHERE p.target LIKE ${LIKE_OLD} LIMIT 5000`));
+  for (const r of people) {
+    const from = String(r.target);
+    if (!OLD_KEY.test(from)) continue;
+    if (r.clash != null) work.kept.push(`conta #${r.userId} no número ${strip(from)} (já lá estava com a chave nova)`);
+    else work.people.push({ id: Number(r.id), from, to: strip(from) });
+  }
+  return work;
+}
+/** Quantos registos a correção ainda mudaria. Só conta, não muda nada. */
 export async function countOldKeys(db: Db): Promise<OldKeysCount> {
-  const r = await oldKeyRows(db);
-  return { calls: r.calls.length, numbers: r.numbers.length, people: r.people.length };
+  const w = await oldKeyWork(db);
+  return { calls: w.calls.length, numbers: w.numbers.length, people: w.people.length };
 }
 
 /**
  * "Corrigir chaves antigas": passa o número da central para a chave nova e quem
  * ligou de um computador para interno (fica o `remoteRaw`), com cópia para
- * desfazer. Numa colisão com a chave nova não se junta nada à força: o registo
- * antigo fica como está e vem na lista.
+ * desfazer. Um lote de cada vez (`OLD_KEYS_BATCH`); cada registo só muda se
+ * ainda estiver como foi lido (compare-and-set): com duas abas, a segunda recusa
+ * e nada fica a meio. Numa colisão não se junta nada à força: fica e vem na lista.
  */
-export async function fixOldKeys(db: Db, userId: number, now = Date.now()): Promise<{ id: number; fixed: OldKeysCount; kept: string[] }> {
-  const rows = await oldKeyRows(db);
-  const total = rows.calls.length + rows.numbers.length + rows.people.length;
+export async function fixOldKeys(db: Db, userId: number, now = Date.now()): Promise<{ id: number; fixed: OldKeysCount; kept: string[]; remaining: number }> {
+  const work = await oldKeyWork(db);
+  const total = work.calls.length + work.numbers.length + work.people.length;
   if (!total) throw new CentralLinesInvalid("Não há chaves antigas para corrigir.");
+  let room = OLD_KEYS_BATCH;
+  const take = <T>(xs: T[]): T[] => { const out = xs.slice(0, Math.max(0, room)); room -= out.length; return out; };
+  const calls = take(work.calls), numbers = take(work.numbers), people = take(work.people);
   const at = utc(now);
-  const strip = (k: string) => k.slice(1);
+  const raced = () => new CentralLinesConflict("Estes registos mudaram entretanto (outra correção noutra aba?). Volta a abrir e vê o que falta.");
+  const same = (before: Rec) => sql.join(Object.entries(before).map(([f, v]) => (v === null ? sql`${col(f)} IS NULL` : sql`${col(f)} = ${v}`)), sql` AND `);
   return inTx(db, async (tx) => {
-    const opId = await openOperation(tx, "correcao", null, userId, at, `Chaves antigas: ${rows.calls.length} chamadas, ${rows.numbers.length} números, ${rows.people.length} pessoas`);
+    const opId = await openOperation(tx, "correcao", null, userId, at, `Chaves antigas: ${calls.length} chamadas, ${numbers.length} números, ${people.length} pessoas`);
     const changes: Change[] = [];
-    const kept: string[] = [];
-    const fixed: OldKeysCount = { calls: 0, numbers: 0, people: 0 };
-    for (const c of rows.calls) {
-      const set: Rec = {};
-      const before: Rec = {};
-      if (OLD_KEY.test(String(c.remoteE164 ?? ""))) { Object.assign(set, { remoteE164: null, internal: 1 }); Object.assign(before, { remoteE164: String(c.remoteE164), internal: Number(c.internal) }); }
-      if (OLD_KEY.test(String(c.target))) {
-        const clash = rowsOf(await tx.execute(sql`SELECT id FROM central_onenet_calls WHERE sessionId = ${String(c.sessionId)} AND target = ${strip(String(c.target))} LIMIT 1`))[0];
-        if (clash) kept.push(`chamada #${c.id} (já existe a mesma com a chave nova: #${clash.id})`);
-        else { set.target = strip(String(c.target)); before.target = String(c.target); }
-      }
-      if (!Object.keys(set).length) continue;
-      await tx.execute(sql`UPDATE central_onenet_calls SET ${sql.join(Object.entries(set).map(([f, v]) => sql`${col(f)} = ${v}`), sql`, `)} WHERE id = ${Number(c.id)}`);
-      changes.push({ t: "call", id: Number(c.id), before, after: set });
-      fixed.calls += 1;
+    for (const c of calls) {
+      const res = await tx.execute(sql`UPDATE central_onenet_calls SET ${sql.join(Object.entries(c.set).map(([f, v]) => sql`${col(f)} = ${v}`), sql`, `)} WHERE id = ${c.id} AND ${same(c.before)}`);
+      if (!affected(res)) throw raced();
+      changes.push({ t: "call", id: c.id, before: c.before, after: c.set });
     }
-    for (const n of rows.numbers) {
-      const to = strip(String(n.target));
-      const clash = rowsOf(await tx.execute(sql`SELECT target, name FROM central_numbers WHERE target = ${to} LIMIT 1`))[0];
-      if (clash) {
-        // já existe o número com a chave nova: só lhe passa o nome, se ele não tiver
-        if (n.name && !clash.name) {
-          await tx.execute(sql`UPDATE central_numbers SET name = ${String(n.name)} WHERE target = ${to} AND name IS NULL`);
-          changes.push({ t: "cname", id: to, before: { name: null }, after: { name: String(n.name) } });
-        }
-        kept.push(`número ${String(n.target).slice(1)} (já existe com a chave nova${n.name && !clash.name ? "; o nome passou" : ""})`);
+    for (const n of numbers) {
+      if (n.passName !== null) {
+        const res = await tx.execute(sql`UPDATE central_numbers SET name = ${n.passName} WHERE target = ${n.to} AND name IS NULL`);
+        if (!affected(res)) throw raced();
+        changes.push({ t: "cname", id: n.to, before: { name: null }, after: { name: n.passName } });
         continue;
       }
-      await tx.execute(sql`UPDATE central_numbers SET target = ${to} WHERE target = ${String(n.target)}`);
-      changes.push({ t: "cname", id: to, before: { target: String(n.target) }, after: { target: to } });
-      fixed.numbers += 1;
+      const res = await tx.execute(sql`UPDATE central_numbers SET target = ${n.to} WHERE target = ${n.from}`);
+      if (!affected(res)) throw raced();
+      changes.push({ t: "cname", id: n.to, before: { target: n.from }, after: { target: n.to } });
     }
-    for (const p of rows.people) {
-      const to = strip(String(p.target));
-      const clash = rowsOf(await tx.execute(sql`SELECT id FROM central_number_people WHERE target = ${to} AND userId = ${Number(p.userId)} LIMIT 1`))[0];
-      if (clash) { kept.push(`conta #${p.userId} no número ${to} (já lá estava com a chave nova)`); continue; }
-      await tx.execute(sql`UPDATE central_number_people SET target = ${to} WHERE id = ${Number(p.id)}`);
-      changes.push({ t: "person", id: Number(p.id), before: { target: String(p.target) }, after: { target: to } });
-      fixed.people += 1;
+    for (const p of people) {
+      const res = await tx.execute(sql`UPDATE central_number_people SET target = ${p.to} WHERE id = ${p.id} AND target = ${p.from}`);
+      if (!affected(res)) throw raced();
+      changes.push({ t: "person", id: p.id, before: { target: p.from }, after: { target: p.to } });
     }
-    await closeOperation(tx, opId, changes, { ...fixed, kept: kept.length });
-    return { id: opId, fixed, kept };
+    const fixed: OldKeysCount = { calls: calls.length, numbers: numbers.length, people: people.length };
+    await closeOperation(tx, opId, changes, { ...fixed, kept: work.kept.length });
+    return { id: opId, fixed, kept: work.kept, remaining: total - calls.length - numbers.length - people.length };
   });
 }
-

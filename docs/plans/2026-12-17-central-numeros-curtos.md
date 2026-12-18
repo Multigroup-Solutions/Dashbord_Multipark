@@ -47,6 +47,13 @@ Data: 17 dez 2026 (v4.1, aprovado pelo auditor), com a decisão D6 de 18 dez. Ba
 - **Robustez**: sem as tabelas novas, a leitura volta à regra antiga sem erro.
 - **Ajuda** (`docs/ajuda/central.md`, `docs/ajuda/integracoes.md`) e testes com números inventados.
 
+#### Auditoria da 3A (87/100) e o que mudou
+- **M1**: o curto sozinho não decide. O mesmo curto com outro número público fica em conflito; com a confirmação, o número antigo fica inativo e entra um novo na linha da pessoa nova. Um grupo com conflitos não muda o nome da linha. A pré-visualização lista as mudanças de número público e de nome (antes → depois).
+- **M2**: o endereço da ficha de uma linha interna só vai ao super admin.
+- **B1, B2**: "Corrigir chaves antigas" relê o `remoteRaw`; conta e corrige com a mesma condição, as colisões deixam de contar, corre por lotes de 500 com compare-and-set, e a contagem falha sozinha.
+- **B5, B6, B9, B10**: verificação das chaves em duas linhas dentro da transação (número manual, edição de número, desfazer); nada se junta ou muda para uma linha inativa; as perdidas que voltariam a contar usam as regras do separador; uma chave que não é só algarismos vai como marca opaca.
+- **B3, B4, B7, B8**: não corrigidos nesta ronda. O texto destes pontos não chegou ao implementador (só M1, M2, B1, B2, B5, B6, B9 e B10); ficam por rever com o auditor.
+
 ### Fase 3B — Juntar os números da mesma pessoa e controlar o acesso (depois dos testes T2, T3', T4)
 - `central_line_people` (linha ↔ contas), passagem dos acessos por número com pré-visualização e sim do Jorge, uma só fonte de verdade.
 - Registo e Perdidas agrupados por linha; "atendida noutro aparelho" só muda com os dados do T2.

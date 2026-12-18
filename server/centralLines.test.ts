@@ -31,6 +31,11 @@ const fakeDb = {
     const r = st.run(...params);
     return [{ affectedRows: Number(r.changes), insertId: Number(r.lastInsertRowid) }];
   },
+  // como a transação do Drizzle: se der erro, nada fica
+  transaction: async <T>(fn: (tx: any) => Promise<T>): Promise<T> => {
+    h.db.exec("BEGIN");
+    try { const r = await fn(fakeDb); h.db.exec("COMMIT"); return r; } catch (e) { h.db.exec("ROLLBACK"); throw e; }
+  },
 };
 vi.mock("./db", async (orig) => ({ ...(await orig<typeof import("./db")>()), getDb: async () => fakeDb, logActivity: async (x: any) => { h.logs.push(x); }, getEmployeeByUserId: async () => null, getUserModuleOverrides: async () => ({}) }));
 vi.mock("./cityAccess", async (orig) => ({ ...(await orig<typeof import("./cityAccess")>()), loadCityAccess: async () => ({ all: true, defaultCityId: null, cityIds: [], projectIds: [], missingCostCenter: false }), loadCityAccessParts: async () => ({ base: { all: true, defaultCityId: null, cityIds: [], projectIds: [], missingCostCenter: false }, all: null }) }));
@@ -46,6 +51,7 @@ import {
 import { applyNotices, resetCentralCalls, type RawNotice } from "./centralOneNetCalls";
 import { resetCallerNames } from "./centralCallerNames";
 import { popupNumbers } from "./centralCallStream";
+import { emptyBook, targetView } from "./centralLines";
 import { centralRouter } from "./centralRouter";
 import { setCachedFeatureOverride } from "./_core/featureFlags";
 import { MIGRATION_0960_STATEMENTS } from "./migrations/migration_0960";
@@ -257,6 +263,49 @@ describe("importar do portal", () => {
     await sa().onenetLinesImportApply({ text: USERS, options: NO, stamp: p.stamp });
     expect(rows("SELECT shortCode FROM central_line_numbers WHERE active = 1 AND shortCode = '1102'")).toHaveLength(1);
     await expect(sa().onenetLineNumberAdd({ lineId: mesa.id, shortCode: "1103", device: "fixo" })).rejects.toMatchObject({ code: "CONFLICT" });
+  });  it("o curto sozinho não decide: reaproveitado por outra pessoa fica em conflito e o nome da linha não muda", async () => {
+    await importUsers();
+    const reused = USERS.replace("351210000102;1102;PDA 102 PORTO", "351210000109;1102;NOVA PESSOA");
+    const p = await sa().onenetLinesImportPreview({ text: reused, options: NO });
+    expect(p.plan!.phoneChanges).toMatchObject([{ shortCode: "1102", from: "+351210000102", to: "+351210000109", applied: false }]);
+    expect(p.plan!.conflicts.map((c) => c.shortCode)).toContain("1102");
+    expect(p.plan!.renames).toEqual([]);
+    expect(p.plan!.counts).toMatchObject({ newLines: 0, newNumbers: 0, phoneChanges: 1 });
+    await sa().onenetLinesImportApply({ text: reused, options: NO, stamp: p.stamp });
+    expect((await lineOf("PDA 102 PORTO")).numbers).toMatchObject([{ shortCode: "1102", publicNumber: "+351210000102", active: true }]);
+    expect(await lineOf("NOVA PESSOA")).toBeUndefined();
+    // com a confirmação: o antigo fica inativo e o curto entra na linha da pessoa nova; a linha antiga guarda o nome
+    const { id } = await importUsers(reused, { ...NO, confirmPhoneChanges: true });
+    expect(rows("SELECT n.shortCode, n.publicKey, l.displayName FROM central_line_numbers n JOIN central_lines l ON l.id = n.lineId WHERE n.active = 1 AND n.shortCode = '1102'"))
+      .toEqual([{ shortCode: "1102", publicKey: "+351210000109", displayName: "NOVA PESSOA" }]);
+    expect((await lineOf("PDA 102 PORTO")).numbers.map((n) => n.active)).toEqual([false]);
+    await sa().onenetLinesUndo({ id, kind: "importacao" });
+    expect(one("SELECT publicKey FROM central_line_numbers WHERE active = 1 AND shortCode = '1102'").publicKey).toBe("+351210000102");
+  });
+  it("dois curtos trocados entre duas pessoas: por omissão nada muda, nem os nomes; com a confirmação cada curto vai para a pessoa certa", async () => {
+    const before = "Número;Número curto;Nome de utilizador\n351210000101;1101;ANA\n351210000102;1102;BRUNO";
+    const swapped = "Número;Número curto;Nome de utilizador\n351210000101;1102;ANA\n351210000102;1101;BRUNO";
+    await importUsers(before);
+    const active = () => rows("SELECT l.displayName AS line, n.shortCode, n.publicKey FROM central_line_numbers n JOIN central_lines l ON l.id = n.lineId WHERE n.active = 1 ORDER BY n.shortCode");
+    const start = active();
+    const p = await sa().onenetLinesImportPreview({ text: swapped, options: NO });
+    expect(p.plan!.phoneChanges.map((c) => [c.shortCode, c.from, c.to, c.applied])).toEqual([["1102", "+351210000102", "+351210000101", false], ["1101", "+351210000101", "+351210000102", false]]);
+    expect(p.plan!.renames).toEqual([]);
+    expect(p.plan!.lineUpdates).toEqual([]);
+    await sa().onenetLinesImportApply({ text: swapped, options: NO, stamp: p.stamp });
+    expect(active()).toEqual(start);
+    expect((await sa().onenetLines()).lines.map((l) => l.displayName).sort()).toEqual(["ANA", "BRUNO"]);
+    await importUsers(swapped, { ...NO, confirmPhoneChanges: true });
+    expect(active()).toEqual([{ line: "BRUNO", shortCode: "1101", publicKey: "+351210000102" }, { line: "ANA", shortCode: "1102", publicKey: "+351210000101" }]);
+  });
+  it("juntar ou mudar números para uma linha inativa é recusado", async () => {
+    await importUsers();
+    const [mesa, pda] = [await lineOf("MESA 101 LISBOA"), await lineOf("PDA 102 PORTO")];
+    await sa().onenetLineEdit({ id: mesa.id, version: mesa.version, active: false });
+    const off = await lineOf("MESA 101 LISBOA");
+    const n = pda.numbers[0];
+    await expect(sa().onenetLineNumbersMove({ numbers: [{ id: n.id, version: n.version }], toLineId: off.id })).rejects.toThrow(/inativa/);
+    await expect(sa().onenetLinesJoin({ fromId: pda.id, fromVersion: pda.version, intoId: off.id, intoVersion: off.version })).rejects.toThrow(/inativa/);
   });
 });
 
@@ -288,7 +337,17 @@ describe("desfazer", () => {
     run(`UPDATE central_lines SET employeeId = 8 WHERE id = ${mesa.id}`); // como server/employeeMerge.ts faz
     await expect(sa().onenetLinesUndo({ id: r.operationId, kind: "edicao" })).rejects.toMatchObject({ code: "CONFLICT" });
   });
-  it("compare-and-set: uma edição com a versão velha é recusada", async () => {
+  it("desfazer também não deixa a mesma chave em duas linhas (verificado dentro da transação)", async () => {
+    await importUsers();
+    const [mesa, pda] = [await lineOf("MESA 101 LISBOA"), await lineOf("PDA 102 PORTO")];
+    const n = mesa.numbers.find((x) => x.shortCode === "1101")!;
+    const off = await sa().onenetLineNumberEdit({ id: n.id, version: n.version, active: false });
+    // o público do 1101 passa a ser o curto de um número manual de outra linha
+    await sa().onenetLineNumberAdd({ lineId: pda.id, shortCode: "351210000101", device: "fixo" });
+    await expect(sa().onenetLinesUndo({ id: off.operationId, kind: "edicao" })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(one(`SELECT active FROM central_line_numbers WHERE id = ${n.id}`).active).toBe(0);
+    expect(one(`SELECT undoneAt FROM central_imports WHERE id = ${off.operationId}`).undoneAt).toBeNull();
+  });  it("compare-and-set: uma edição com a versão velha é recusada", async () => {
     await importUsers();
     const mesa = await lineOf("MESA 101 LISBOA");
     await sa().onenetLineEdit({ id: mesa.id, version: mesa.version, kind: "pessoa" });
@@ -387,11 +446,23 @@ describe("o que a API manda a quem não é super admin", () => {
     const filtered = await as("admin", 9).calls({ target: n.target });
     expect(filtered.calls.map((c) => c.phone)).toEqual(["+351910000555"]);
     expect((await as("admin", 9).calls({ target: "+351210000102" })).calls).toEqual([]);
-    // o super admin vê a chave
+    // uma linha ligada a um colaborador a ligar: o admin vê o nome, sem employeeId nem endereço da ficha
+    await applyNotices(db, [notice(Date.now() - 40_000, "IncomingCall", { session: "c", target: "1101", remote: " 351210000102" })]);
+    const fromPda = (await as("admin", 9).calls()).calls.find((c) => c.who?.name === "Rui Teste")!;
+    expect(fromPda.who).toMatchObject({ kind: "Interna", name: "Rui Teste", href: null, code: "1102" });
+    expect(JSON.stringify(await as("admin", 9).calls())).not.toMatch(/employeeId|\/rh/);    // o super admin vê a chave
     expect((await sa().calls()).numbers.map((x) => x.target)).toContain("+351210000102");
     expect((await sa().calls({ target: "+351210000102" })).calls).toHaveLength(1);
   });
-  it("a gestão da lista é só do super admin, e o MCP não lhe chega", async () => {
+  it("uma chave que não é só algarismos vai também como marca opaca", () => {
+    for (const key of ["sip:mesa", "+351210000101", "123456789012"]) {
+      const v = targetView(emptyBook(), key, false);
+      expect(v.id, key).toMatch(/^n[\w-]{16}$/);
+      expect(v.code, key).toBeNull();
+    }
+    expect(targetView(emptyBook(), "510", false)).toMatchObject({ id: "510", code: "510" });
+    expect(targetView(emptyBook(), "sip:mesa", true).id).toBe("sip:mesa");
+  });  it("a gestão da lista é só do super admin, e o MCP não lhe chega", async () => {
     for (const role of ["admin", "frontoffice"]) {
       await expect(as(role, 9).onenetLines()).rejects.toMatchObject({ code: "FORBIDDEN" });
       await expect(as(role, 9).onenetLinesImportApply({ text: USERS, options: NO, stamp: "x" })).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -407,31 +478,48 @@ describe("o que a API manda a quem não é super admin", () => {
 });
 
 describe("chaves antigas e curtos antigos", () => {
-  it("conta, corrige com cópia, deixa as colisões como estão, e desfaz-se", async () => {
+  it("conta e corrige com a mesma condição: as colisões e os que não são internos pela leitura nova não contam; desfaz-se", async () => {
     run(`INSERT INTO central_onenet_calls (sessionId, target, originKey, remoteRaw, remoteE164, internal, direction, startedAt, missedAt) VALUES
         ('s1', '+12345678', 'k', '23456789', '+23456789', 0, 'in', '2026-12-16 10:00:00.000', '2026-12-16 10:00:30.000'),
         ('s2', '510', 'k', '23456789', '+23456789', 0, 'in', '2026-12-16 10:01:00.000', '2026-12-16 10:01:30.000'),
         ('s3', '+12345678', 'k', '410', NULL, 1, 'in', '2026-12-16 10:02:00.000', NULL),
         ('s3', '12345678', 'k', '410', NULL, 1, 'in', '2026-12-16 10:02:00.000', NULL),
-        ('s4', '510', 'k', '+351910000555', '+351910000555', 0, 'in', '2026-12-16 10:03:00.000', '2026-12-16 10:03:30.000');
+        ('s4', '510', 'k', '+351910000555', '+351910000555', 0, 'in', '2026-12-16 10:03:00.000', '2026-12-16 10:03:30.000'),
+        ('s5', '510', 'k', ' 50012345', '+50012345', 0, 'in', '2026-12-16 10:04:00.000', '2026-12-16 10:04:30.000');
       INSERT INTO central_numbers (target, name, createdAt) VALUES ('+12345678', 'PC antigo', '2026-12-16'), ('+87654321', NULL, '2026-12-16'), ('87654321', NULL, '2026-12-16');
       INSERT INTO central_number_people (target, userId, addedAt) VALUES ('+12345678', 1, '2026-12-16');`);
-    expect((await sa().onenetLines()).oldKeys).toEqual({ calls: 3, numbers: 2, people: 1 });
+    // a chamada 3 colide com a 4; a 6 veio com espaço (" 50012345"): relida, continua de fora; o +87654321 colide sem nome a passar
+    expect((await sa().onenetLines()).oldKeys).toEqual({ calls: 2, numbers: 1, people: 1 });
     const r = await sa().onenetOldKeysFix();
-    expect(r.fixed).toEqual({ calls: 2, numbers: 1, people: 1 });
-    expect(r.kept.join(" ")).toMatch(/chamada #3/);
+    expect(r).toMatchObject({ fixed: { calls: 2, numbers: 1, people: 1 }, remaining: 0 });
+    expect(r.kept.join(" ")).toMatch(/chamada #3 .*chamada #6: o outro número não é interno/);
     expect(rows("SELECT id, target, remoteE164, internal FROM central_onenet_calls ORDER BY id")).toEqual([
       { id: 1, target: "12345678", remoteE164: null, internal: 1 }, { id: 2, target: "510", remoteE164: null, internal: 1 },
       { id: 3, target: "+12345678", remoteE164: null, internal: 1 }, { id: 4, target: "12345678", remoteE164: null, internal: 1 },
-      { id: 5, target: "510", remoteE164: "+351910000555", internal: 0 },
+      { id: 5, target: "510", remoteE164: "+351910000555", internal: 0 }, { id: 6, target: "510", remoteE164: "+50012345", internal: 0 },
     ]);
     expect(one("SELECT name FROM central_numbers WHERE target = '12345678'").name).toBe("PC antigo");
-    expect((await sa().onenetLines()).oldKeys).toEqual({ calls: 1, numbers: 1, people: 0 });
+    // o que ficou por colisão deixa de contar (o aviso desaparece)
+    expect((await sa().onenetLines()).oldKeys).toEqual({ calls: 0, numbers: 0, people: 0 });
+    await expect(sa().onenetOldKeysFix()).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await sa().onenetLinesUndo({ id: r.id, kind: "correcao" });
-    expect((await sa().onenetLines()).oldKeys).toEqual({ calls: 3, numbers: 2, people: 1 });
+    expect((await sa().onenetLines()).oldKeys).toEqual({ calls: 2, numbers: 1, people: 1 });
     expect(one("SELECT target, remoteE164, internal FROM central_onenet_calls WHERE id = 2")).toEqual({ target: "510", remoteE164: "+23456789", internal: 0 });
   });
-  it("curtos antigos: juntam-se à linha do novo como computador, com a nota; o que não tem novo fica de fora", async () => {
+  it("corrige por lotes de 500; a contagem falha sozinha sem tirar o ecrã", async () => {
+    run(`WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 520)
+      INSERT INTO central_onenet_calls (sessionId, target, originKey, remoteRaw, remoteE164, internal, direction, startedAt) SELECT 'b' || i, '510', 'k', '2' || (3000000 + i), '+2' || (3000000 + i), 0, 'in', '2026-12-16 10:00:00.000' FROM s;`);
+    expect((await sa().onenetLines()).oldKeys).toEqual({ calls: 520, numbers: 0, people: 0 });
+    const first = await sa().onenetOldKeysFix();
+    expect(first).toMatchObject({ fixed: { calls: 500 }, remaining: 20 });
+    const second = await sa().onenetOldKeysFix();
+    expect(second).toMatchObject({ fixed: { calls: 20 }, remaining: 0 });
+    expect(one("SELECT COUNT(*) AS n FROM central_onenet_calls WHERE internal = 1").n).toBe(520);
+    h.failWith = (q) => (q.includes("SUBSTRING") ? "ER_QUERY_TIMEOUT" : null);
+    const d = await sa().onenetLines();
+    expect(d.oldKeys).toBeNull();
+    expect(d.operations.length).toBeGreaterThan(0);
+  });  it("curtos antigos: juntam-se à linha do novo como computador, com a nota; o que não tem novo fica de fora", async () => {
     await importUsers();
     const p = await sa().onenetOldShortsPreview({ text: "12345678;41101\n87654321;9999" });
     expect(p.rows.map((r) => r.status)).toEqual(["novo", "sem_novo"]);

@@ -83,7 +83,8 @@ async function openEmployees(user: User, list: readonly Pick<Employee, "id" | "p
 export async function callerNames(db: Db, user: User, parties: readonly Party[], book: LineBook): Promise<(p: Party) => Caller | null> {
   const phones = [...new Set(parties.map((p) => p.remoteE164).filter((p): p is string => !!p && !isOurRemote(book, p)))];
   const found = new Map<string, Caller>();
-  // A ficha do colaborador ligado a uma linha nossa, só a quem a pode ver
+  // A ficha do colaborador ligado a uma linha nossa: só para o super admin (é ele que liga as
+  // linhas às fichas; aos outros não vai o employeeId, nem dentro de um endereço), e se a puder ver
   const internalKey = (p: Party): string | null => (p.remoteE164 ? (isOurRemote(book, p.remoteE164) ? p.remoteE164 : null) : p.internal ? readCentralNumber(p.remoteRaw).internal : null);
   const lineEmployees = new Map<number, BookEmployee>();
   for (const p of parties) {
@@ -91,7 +92,7 @@ export async function callerNames(db: Db, user: User, parties: readonly Party[],
     const emp = k ? book.entries.get(k)?.employee : null;
     if (emp) lineEmployees.set(emp.id, emp);
   }
-  const openLine = await openEmployees(user, [...lineEmployees.values()]);
+  const openLine = user.role === "super_admin" ? await openEmployees(user, [...lineEmployees.values()]) : null;
   if (phones.length) {
     const [team, clients, contacts] = await Promise.all([
       soft(activeEmployees(db), []),

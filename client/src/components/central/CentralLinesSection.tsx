@@ -73,8 +73,17 @@ export function CentralLinesSection() {
   );
 }
 
-function OldKeys({ count, onDone }: { count: { calls: number; numbers: number; people: number }; onDone: () => void }) {
-  const fix = trpc.central.onenetOldKeysFix.useMutation({ onSuccess: (r) => { toast.success(`Corrigidas: ${r.fixed.calls} chamadas, ${r.fixed.numbers} números, ${r.fixed.people} pessoas.${r.kept.length ? ` Ficaram ${r.kept.length} como estavam.` : ""}`); if (r.kept.length) toast.message(r.kept.slice(0, 5).join("; ")); onDone(); }, onError });
+function OldKeys({ count, onDone }: { count: { calls: number; numbers: number; people: number } | null; onDone: () => void }) {
+  // Corre por lotes: enquanto faltarem, pede o lote seguinte (cada lote é uma operação que se pode desfazer).
+  const fix = trpc.central.onenetOldKeysFix.useMutation({
+    onSuccess: (r) => {
+      toast.success(`Corrigidas: ${r.fixed.calls} chamadas, ${r.fixed.numbers} números, ${r.fixed.people} pessoas.${r.remaining ? ` Faltam ${r.remaining}: a continuar…` : ""}${r.kept.length ? ` Ficaram ${r.kept.length} como estavam.` : ""}`);
+      if (r.kept.length && !r.remaining) toast.message(r.kept.slice(0, 5).join("; "));
+      if (r.remaining > 0) fix.mutate(); else onDone();
+    },
+    onError: (e) => { onError(e); onDone(); },
+  });
+  if (!count) return null;
   const total = count.calls + count.numbers + count.people;
   if (!total) return null;
   return (
@@ -90,7 +99,7 @@ function OldKeys({ count, onDone }: { count: { calls: number; numbers: number; p
 function ImportBox({ stampNow, onDone }: { stampNow: string; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
-  const [opts, setOpts] = useState({ confirmMoves: false, confirmConflicts: false, deactivateMissing: false });
+  const [opts, setOpts] = useState({ confirmMoves: false, confirmConflicts: false, confirmPhoneChanges: false, deactivateMissing: false });
   const [expected, setExpected] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const options = { ...opts, expectedUsers: expected.trim() ? Number(expected) : null };
@@ -112,6 +121,7 @@ function ImportBox({ stampNow, onDone }: { stampNow: string; onDone: () => void 
       <div className="flex flex-wrap items-center gap-3 text-xs">
         <label className="flex items-center gap-1.5"><Checkbox checked={opts.confirmMoves} onCheckedChange={(v) => { setOpts({ ...opts, confirmMoves: v === true }); setPreview(null); }} />Aceitar números que mudam de linha</label>
         <label className="flex items-center gap-1.5"><Checkbox checked={opts.confirmConflicts} onCheckedChange={(v) => { setOpts({ ...opts, confirmConflicts: v === true }); setPreview(null); }} />Aceitar os conflitos (o portal ganha)</label>
+        <label className="flex items-center gap-1.5"><Checkbox checked={opts.confirmPhoneChanges} onCheckedChange={(v) => { setOpts({ ...opts, confirmPhoneChanges: v === true }); setPreview(null); }} />Aceitar curtos com outro número público (mudou de pessoa)</label>
         <label className="flex items-center gap-1.5"><Checkbox checked={opts.deactivateMissing} onCheckedChange={(v) => { setOpts({ ...opts, deactivateMissing: v === true }); setPreview(null); }} />Desativar os que deixaram de vir</label>
         <label className="flex items-center gap-1.5">Utilizadores no portal<Input value={expected} onChange={(e) => { setExpected(e.target.value.replace(/\D/g, "")); setPreview(null); }} className="h-7 w-16 text-xs" inputMode="numeric" aria-label="Quantos utilizadores o portal diz ter" /></label>
       </div>
@@ -139,6 +149,8 @@ function ImportPreviewView({ preview, stale }: { preview: Preview; stale: boolea
           <p>{p.counts.rows} linhas coladas em {p.counts.groups} grupos: {p.counts.newLines} linhas novas, {p.counts.newNumbers} números novos, {p.counts.changed} mudados, {p.counts.same} iguais.</p>
           {p.blocked && <p className="font-medium text-red-700 dark:text-red-400">{p.blocked}</p>}
           {p.warnings.map((w, i) => <p key={i} className="text-amber-700 dark:text-amber-400">{w}</p>)}
+          {p.phoneChanges.length > 0 && <Details title={`Curtos com outro número público (${p.phoneChanges.length})`} open items={p.phoneChanges.map((c) => `${c.shortCode} (linha #${c.lineId}): ${c.from ?? "sem número"} → ${c.to ?? "sem número"}${c.applied ? ": o antigo fica inativo e entra um novo" : ": fica como está (só com a confirmação)"}`)} />}
+          {p.renames.length > 0 && <Details title={`Linhas que mudam de nome (${p.renames.length})`} open items={p.renames.map((r) => `#${r.lineId}: ${r.from} → ${r.to}`)} />}
           {p.moves.length > 0 && <Details title={`Mudam de linha (${p.moves.length})`} items={p.moves.map((m) => `${m.shortCode}: da linha #${m.fromLineId} para ${m.to}${m.applied ? "" : " (só com a confirmação)"}`)} />}
           {p.conflicts.length > 0 && <Details title={`Conflitos (${p.conflicts.length})`} items={p.conflicts.map((c) => `${c.shortCode} ↔ ${c.withShortCode} (linha #${c.withLineId}): ${c.reason}${c.applied ? "" : " (fica como está)"}`)} />}
           {p.missing.length > 0 && <Details title={`Deixaram de vir (${p.missing.length})`} items={p.missing.map((m) => `${m.shortCode} (linha #${m.lineId})${m.applied ? ": desativa-se" : ": fica ativo"}`)} />}
@@ -150,9 +162,9 @@ function ImportPreviewView({ preview, stale }: { preview: Preview; stale: boolea
   );
 }
 
-function Details({ title, items }: { title: string; items: string[] }) {
+function Details({ title, items, open }: { title: string; items: string[]; open?: boolean }) {
   return (
-    <details>
+    <details open={open}>
       <summary className="cursor-pointer">{title}</summary>
       <ul className="list-disc pl-4">{items.slice(0, 200).map((t, i) => <li key={i}>{t}</li>)}</ul>
       {items.length > 200 && <p className="text-muted-foreground">E mais {items.length - 200}.</p>}

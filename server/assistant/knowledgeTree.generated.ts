@@ -5973,7 +5973,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "No portal One Net, copia a tabela Números de utilizadores (ou Números da empresa) com a linha dos títulos.",
        "children": [],
        "container": false,
-       "chars": 3356
+       "chars": 4025
       }
      ]
     },
