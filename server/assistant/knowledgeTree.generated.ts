@@ -5495,7 +5495,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "Interruptores de cada automação, agrupados por secções que abrem e fecham como menus: Extras e escala, WhatsApp, Central Vodafone, Email e notificações…",
        "children": [],
        "container": false,
-       "chars": 4689
+       "chars": 4798
       },
       {
        "id": "definicoes.md#integracoes",
