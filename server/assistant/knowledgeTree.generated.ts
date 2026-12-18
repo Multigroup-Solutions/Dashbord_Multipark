@@ -5492,10 +5492,10 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "slug": "automacoes",
        "title": "Automações",
        "level": 2,
-       "summary": "Interruptores de cada automação, incluindo a Inteligência artificial.",
+       "summary": "Interruptores de cada automação, agrupados por secções que abrem e fecham como menus: Extras e escala, WhatsApp, Central Vodafone, Email e notificações…",
        "children": [],
        "container": false,
-       "chars": 3721
+       "chars": 4211
       },
       {
        "id": "definicoes.md#integracoes",
