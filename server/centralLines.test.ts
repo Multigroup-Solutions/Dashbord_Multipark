@@ -536,7 +536,51 @@ describe("importar do portal", () => {
       expect(one("SELECT lineId FROM central_line_numbers WHERE active = 1 AND shortKey = '1101'").lineId).toBe(ana.id);
       expect(one(`SELECT employeeId FROM central_lines WHERE id = ${ana.id}`).employeeId).toBe(7);
     }
-  });  it("DDI reaproveitado: a Ana sai e o número público dela vai para uma colega nova, com outro curto", async () => {
+  });
+  it("B21: juntar nomes do portal que só diferem na forma avisa uma vez por grupo; com o nome igual, não", async () => {
+    const juntei = (ws: readonly string[]) => ws.filter((w) => w.startsWith("Juntei "));
+    const company = (rs: string[]) => parsePortalTable(["Número;Número curto;Nome", ...rs].join("\n"));
+    const forms = company(["351210000501;1501;RESERVAS - 210000001", "351210000502;1502;Reservas - 210000002", "351210000503;1503;RESERVAS - 210000001", "351210000504;1504;Réservas", "351210000505;1505;ENTREGAS", "351210000506;1506;Entregas"]);
+    const p = planImport([], [], "empresa", forms.rows, NO);
+    expect(p.counts.groups).toBe(2);
+    expect(juntei(p.warnings)).toEqual([
+      "Juntei «RESERVAS - 210000001», «Reservas - 210000002» e «Réservas» (só diferem em maiúsculas, acentos ou telefone): confirma que é a mesma linha.",
+      "Juntei «ENTREGAS» e «Entregas» (só diferem em maiúsculas, acentos ou telefone): confirma que é a mesma linha.",
+    ]);
+    // o mesmo nome escrito igual não avisa; os genéricos não se juntam, por isso também não
+    const equal = company(["351210000501;1501;RESERVAS", "351210000502;1502;RESERVAS", "351210000503;1503;Não atribuído", "351210000504;1504;NAO ATRIBUIDO"]);
+    expect(juntei(planImport([], [], "empresa", equal.rows, NO).warnings)).toEqual([]);
+    // e chega à pré-visualização
+    const text = "Número;Número curto;Nome de utilizador\n351210000101;1101;ANA\n351210000111;1111;Ana - 910000201";
+    expect(juntei((await sa().onenetLinesImportPreview({ text, options: NO })).plan!.warnings)).toEqual(["Juntei «ANA» e «Ana - 910000201» (só diferem em maiúsculas, acentos ou telefone): confirma que é a mesma linha."]);
+  });
+  it("B22: um número posto à mão na linha de um colaborador avisa quando o portal lhe dá outro nome; com o mesmo nome fica o aviso de sempre", async () => {
+    await importUsers("Número;Número curto;Nome de utilizador\n351210000101;1101;ANA\n351210000102;1102;BRUNO");
+    const [ana, bruno] = [await lineOf("ANA"), await lineOf("BRUNO")];
+    await sa().onenetLineEdit({ id: ana.id, version: ana.version, holder: "colaborador", employeeId: 7 });
+    // o 1101 vai à mão para a linha do Bruno e volta à da Ana: fica posto à mão na linha da ficha
+    const n1 = ana.numbers[0];
+    await sa().onenetLineNumbersMove({ numbers: [{ id: n1.id, version: n1.version }], toLineId: bruno.id });
+    const n2 = (await lineOf("BRUNO")).numbers.find((n) => n.shortCode === "1101")!;
+    await sa().onenetLineNumbersMove({ numbers: [{ id: n2.id, version: n2.version }], toLineId: ana.id });
+    expect(one("SELECT lineId, lineManual FROM central_line_numbers WHERE shortKey = '1101'")).toEqual({ lineId: ana.id, lineManual: 1 });
+    const all = { ...NO, confirmMoves: true, confirmConflicts: true, confirmPhoneChanges: true };
+    for (const options of [NO, all]) {
+      // o portal chama-lhe agora CARLA: aviso próprio, sem conflito, e o número fica onde está
+      const other = "Número;Número curto;Nome de utilizador\n351210000101;1101;CARLA - 910000301\n351210000102;1102;BRUNO";
+      const p = await noChange(other, options);
+      expect(p.plan!.warnings).toContain(`O 1101 foi posto à mão na linha #${ana.id}, de um colaborador, e o portal chama-lhe agora «CARLA - 910000301»: confirma se ainda é dele.`);
+      expect(p.plan!.warnings.join(" ")).not.toMatch(/1101 foi mudado de linha à mão/);
+      await sa().onenetLinesImportApply({ text: other, options, stamp: p.stamp });
+      expect(one("SELECT lineId FROM central_line_numbers WHERE active = 1 AND shortKey = '1101'").lineId).toBe(ana.id);
+    }
+    // o mesmo nome (noutra forma) que a linha da ficha, mas o grupo fica noutra linha: o aviso de sempre
+    const same = "Número;Número curto;Nome de utilizador\n351210000101;1101;Ana\n351210000102;1102;ANA";
+    const p = await noChange(same);
+    expect(p.plan!.warnings).toContain("O 1101 foi mudado de linha à mão: fica onde está.");
+    expect(p.plan!.warnings.join(" ")).not.toMatch(/foi posto à mão/);
+  });
+  it("DDI reaproveitado: a Ana sai e o número público dela vai para uma colega nova, com outro curto", async () => {
     await importUsers("Número;Número curto;Nome de utilizador\n351210000101;1101;ANA\n351210000102;1102;BRUNO");
     const ana = await lineOf("ANA");
     await sa().onenetLineEdit({ id: ana.id, version: ana.version, holder: "colaborador", employeeId: 7 });
