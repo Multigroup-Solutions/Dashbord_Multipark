@@ -82,6 +82,20 @@ export function cleanDisplayName(name: string | null | undefined): string {
   return s.slice(0, LINE_NAME_MAX).trim() || LINE_NO_NAME;
 }
 
+/**
+ * A chave de um nome do portal para comparar: o nome mostrado (sem telefones), em
+ * minúsculas, sem acentos e com os espaços reduzidos. "ANA", "Ana", "ÁNA" e
+ * "ANA - 910000201" são o mesmo nome. A única regra para comparar nomes de grupo e
+ * de linha. PURA.
+ */
+export function portalNameKey(name: string | null | undefined): string {
+  return cleanDisplayName(name).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+/** Dois nomes do portal são o mesmo (nenhum dos dois vazio). PURA. */
+export function samePortalName(a: string | null | undefined, b: string | null | undefined): boolean {
+  return a != null && b != null && portalNameKey(a) === portalNameKey(b);
+}
+
 /** O tipo de linha que o nome do portal sugere. PURA. */
 export function guessLineKind(name: string | null | undefined, section: PortalSection): LineKind {
   const k = ` ${String(name ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
@@ -199,11 +213,11 @@ export function groupPortalRows(rows: readonly ParsedPortalRow[]): PortalGroup[]
   for (const r of rows) {
     const generic = isGenericPortalName(r.name);
     const name = r.name.trim();
-    const g = generic ? null : byName.get(name);
+    const g = generic ? null : byName.get(portalNameKey(name));
     if (g) { g.rows.push(r); continue; }
     const fresh: PortalGroup = { name, generic, rows: [r] };
     out.push(fresh);
-    if (!generic) byName.set(name, fresh);
+    if (!generic) byName.set(portalNameKey(name), fresh);
   }
   return out;
 }
@@ -364,10 +378,15 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
   // 1.ª volta: a linha de um número que já existe; 2.ª volta (os que ficaram sem linha): a de quem mudou de pessoa num
   // genérico, a única ativa com o mesmo nome, ou uma nova. Em duas voltas para a ordem da colagem não decidir.
   const pending: number[] = [];
-  /** Um número deste grupo numa linha de um colaborador a quem o portal dá outro nome: é outra pessoa. */
+  /**
+   * Um número deste grupo numa linha de um colaborador a quem o portal dá outro nome: é outra pessoa.
+   * Os nomes comparam-se pela forma (maiúsculas, acentos, telefones no nome não contam); os números
+   * postos à mão na linha (separar, juntar, mudar) e as linhas sem nome do portal nunca entram.
+   */
   const otherPerson = (r: Row) => {
-    const l = r.existing && r.kind !== "person" ? lineById.get(r.existing.lineId) : undefined;
-    return l && hasEmployee(l) && l.oneNetName !== groups[r.g].name ? l : undefined;
+    const e = r.existing;
+    const l = e && r.kind !== "person" && !e.lineManual ? lineById.get(e.lineId) : undefined;
+    return l && hasEmployee(l) && l.oneNetName != null && !samePortalName(l.oneNetName, groups[r.g].name) ? l : undefined;
   };
   groups.forEach((g, gi) => {
     const mine = rs.filter((r) => r.g === gi);
@@ -381,8 +400,8 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
     for (const r of other) {
       // confirmado: a linha fica com o colaborador e o nome; os números deste grupo vão para a linha do grupo
       const l = otherPerson(r)!;
-      if (!r.existing!.lineManual) leaves.set(r.existing!.id, l.id);
-      plan.warnings.push(r.existing!.lineManual ? `O ${r.existing!.shortCode} foi posto à mão na linha #${l.id}, de um colaborador: fica lá, confirma se ainda é dele.` : `A linha #${l.id} fica com o colaborador e o nome; o ${r.existing!.shortCode} passa para a linha de "${cleanDisplayName(g.name)}".`);
+      leaves.set(r.existing!.id, l.id);
+      plan.warnings.push(`A linha #${l.id} fica com o colaborador e o nome; o ${r.existing!.shortCode} passa para a linha de "${cleanDisplayName(g.name)}".`);
     }
     let t: number | null = null;
     for (const r of mine) {
@@ -405,7 +424,7 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
         if (!r.why && r.kind === "person" && l && l.active && !hasEmployee(l) && !claimed.has(l.id)) { t = l.id; break; }
       }
     } else {
-      const same = lines.filter((l) => l.active && l.oneNetName === g.name && !claimed.has(l.id));
+      const same = lines.filter((l) => l.active && samePortalName(l.oneNetName, g.name) && !claimed.has(l.id));
       if (same.length === 1) t = same[0].id;
       else if (same.length > 1) plan.warnings.push(`Há ${same.length} linhas com o nome "${cleanDisplayName(g.name)}": os números novos ficam numa linha nova.`);
     }
@@ -473,7 +492,8 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
       }
     }
     // o que uma linha agora bloqueada mandou desativar volta a ficar
-    for (const [id, r] of offByConflict) if (r.why) { offByConflict.delete(id); changed = true; }    if (!changed) break;
+    for (const [id, r] of offByConflict) if (r.why) { offByConflict.delete(id); changed = true; }
+    if (!changed) break;
   }
   const final = simulate();
 
@@ -530,6 +550,9 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
 
   // 6. As linhas: só se criam as que ficam com números; o nome só muda num grupo sem conflitos
   const usedRefs = new Set(final.map((x) => String(x.lineRef)));
+  for (const id of new Set(leaves.values())) {
+    if (!usedRefs.has(String(id))) plan.warnings.push(`A linha #${id} (de um colaborador) fica sem números ativos: desativa-a ou dá-lhe outro número.`);
+  }
   const conflicted = new Set(rs.filter((r) => r.why).map((r) => r.g));
   const finalName = new Map<string, string>(lines.map((l) => [String(l.id), l.displayName]));
   groups.forEach((g, gi) => {
@@ -543,7 +566,7 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
     }
     const l = lineById.get(t)!;
     if (conflicted.has(gi)) {
-      if (l.oneNetName !== g.name) plan.warnings.push(`"${cleanDisplayName(g.name)}" tem números em conflito: o nome da linha #${t} fica como está.`);
+      if (!samePortalName(l.oneNetName, g.name)) plan.warnings.push(`"${cleanDisplayName(g.name)}" tem números em conflito: o nome da linha #${t} fica como está.`);
       return;
     }
     const set: ImportPlan["lineUpdates"][number]["set"] = {};

@@ -5962,7 +5962,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
         "integracoes.md#importar-do-portal"
        ],
        "container": false,
-       "chars": 406
+       "chars": 380
       },
       {
        "id": "integracoes.md#importar-do-portal",
@@ -5970,10 +5970,10 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "slug": "importar-do-portal",
        "title": "Importar do portal",
        "level": 4,
-       "summary": "No portal One Net, copia a tabela Números de utilizadores (ou Números da empresa) com a linha dos títulos.",
+       "summary": "No portal One Net, copia a tabela Números de utilizadores (ou Números da empresa) com os títulos.",
        "children": [],
        "container": false,
-       "chars": 4486
+       "chars": 4546
       }
      ]
     },

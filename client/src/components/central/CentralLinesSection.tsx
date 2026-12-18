@@ -245,6 +245,7 @@ function LineCard({ line: l, all, onDone }: { line: Line; all: Line[]; onDone: (
             onChange={(v) => { if (v) { edit.mutate({ ...base, holder: "colaborador", employeeId: Number(v) }); setEmployeesOn(false); } }} />
         )}
         {l.employeeInactive && <span className="text-[11px] text-amber-700">ficha inativa: o nome volta ao da linha</span>}
+        {l.active && !l.numbers.some((n) => n.active) && <span className="text-[11px] text-amber-700">sem números ativos</span>}
         <Button size="sm" variant="ghost" className="ml-auto h-8 text-xs" disabled={busy} onClick={() => edit.mutate({ ...base, active: !l.active })}>{l.active ? "Desativar" : "Ativar"}</Button>
       </div>
       {l.oneNetName && l.oneNetName !== l.displayName && <div className="text-[11px] text-muted-foreground">No portal: {l.oneNetName}</div>}

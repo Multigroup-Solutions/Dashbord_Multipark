@@ -46,7 +46,7 @@ vi.mock("./multiparkDb/bookingSearch", async (orig) => ({ ...(await orig<typeof 
 
 import { centralTargetKey, probableExtension, readCentralNumber } from "../shared/centralPhoneCalls";
 import {
-  LINE_NO_NAME, cleanDisplayName, crossLineKeys, groupPortalRows, holderError, isGenericPortalName, parseOldShortCodes, parsePortalTable, planImport, resolveLineLabel,
+  LINE_NO_NAME, cleanDisplayName, crossLineKeys, groupPortalRows, holderError, isGenericPortalName, parseOldShortCodes, parsePortalTable, planImport, portalNameKey, resolveLineLabel, samePortalName,
 } from "../shared/centralLines";
 import { applyNotices, resetCentralCalls, type RawNotice } from "./centralOneNetCalls";
 import { resetCallerNames } from "./centralCallerNames";
@@ -357,11 +357,13 @@ describe("importar do portal", () => {
     const pub = (i: number) => `35121000010${i + 1}`;
     type Num = { id: number; active: number; shortKey: string; publicKey: string | null; lineId: number; lineActive: number; employeeId: number | null; oneNetName: string };
     const snapshot = () => new Map((rows("SELECT n.id, n.active, n.shortKey, n.publicKey, n.lineId, l.active AS lineActive, l.employeeId, l.oneNetName FROM central_line_numbers n JOIN central_lines l ON l.id = n.lineId") as Num[]).map((n) => [Number(n.id), n]));
-    const seen = { applied: 0, renumber: 0, person: 0, blocked: 0, othersOff: 0, missingOff: 0, newLines: 0, employeeBlocked: 0, employeeLeft: 0, offLine: 0, cascade: 0 };
+    const seen = { applied: 0, renumber: 0, person: 0, blocked: 0, othersOff: 0, missingOff: 0, newLines: 0, employeeBlocked: 0, employeeLeft: 0, offLine: 0, cascade: 0, again: 0 };
+    /** Só a forma do nome muda: minúsculas, um acento, ou um telefone no nome. */
+    const shape = (name: string) => [name, name, name.toLowerCase(), name.replace(/[AEIOU]/, (c) => ({ A: "Á", E: "É", I: "Í", O: "Ó", U: "Ú" })[c]!), `${name} - 9100002${rnd(10)}${rnd(10)}`][rnd(5)];
     /** Uma colagem a partir das pessoas que existem: públicos e curtos que mudam, nomes que mudam, genéricos e Cliente PC. */
     const makePaste = (np: number, nc: number, codes: string[], fillers: Row3[]): Row3[] => {
       const paste: Row3[] = [...fillers];
-      for (let i = 0; i < np; i++) if (rnd(4) > 0) paste.push([rnd(5) === 0 ? `35121000019${i}` : pub(i), codes[rnd(nc)], rnd(6) === 0 ? `NOVA ${i}` : people[rnd(5) === 0 ? rnd(np) : i]]);
+      for (let i = 0; i < np; i++) if (rnd(4) > 0) paste.push([rnd(5) === 0 ? `35121000019${i}` : pub(i), codes[rnd(nc)], rnd(6) === 0 ? `NOVA ${i}` : shape(people[rnd(5) === 0 ? rnd(np) : i])]);
       if (rnd(2)) paste.push([rnd(4) === 0 ? "351210000291" : "351210000201", "1201", "Não atribuído"]);
       if (rnd(2)) paste.push(["351210000202", rnd(4) === 0 ? "1203" : "1202", "Não atribuído"]);
       if (rnd(2)) paste.push(["Cliente PC", "41101", people[rnd(np)]]);
@@ -415,7 +417,14 @@ describe("importar do portal", () => {
         for (const [nid, b] of is) {
           if (b.active && touched.has(nid)) expect(b.lineActive, `${what} → #${nid} numa linha inativa`).toBe(1);
           const row = paste.find(([pn, code]) => code === b.shortKey && (pn === "Cliente PC" ? b.publicKey === null : b.publicKey === `+${pn}`));
-          if (b.active && b.employeeId != null && row && touched.has(nid)) expect(row[2], `${what} → #${nid} na linha do colaborador com outro nome`).toBe(b.oneNetName);
+          if (b.active && b.employeeId != null && row && touched.has(nid) && b.oneNetName != null) expect(samePortalName(row[2], b.oneNetName), `${what} → #${nid} na linha do colaborador com outro nome (${row[2]} / ${b.oneNetName})`).toBe(true);
+        }
+        // reimportar logo a seguir a mesma colagem, que entrou toda, não traz conflitos nem mudanças
+        if (q.conflicts.every((c) => c.applied)) {
+          const r2 = (await sa().onenetLinesImportPreview({ text, options })).plan!;
+          seen.again++;
+          expect({ conflicts: r2.conflicts, numberUpdates: r2.numberUpdates, newNumbers: r2.newNumbers, newLines: r2.newLines, lineUpdates: r2.lineUpdates, moves: r2.moves.filter((m) => m.applied), phoneChanges: r2.phoneChanges, renumbers: r2.renumbers }, `${what} (outra vez)`)
+            .toEqual({ conflicts: [], numberUpdates: [], newNumbers: [], newLines: [], lineUpdates: [], moves: [], phoneChanges: [], renumbers: [] });
         }
         // cada linha colada sem conflito tem o seu número ativo
         const blocked = new Set(q.conflicts.filter((c) => !c.applied).map((c) => c.shortCode));
@@ -472,7 +481,62 @@ describe("importar do portal", () => {
         .toEqual([{ name: "ANA", shortKey: "1101", publicKey: "+351210000102" }, { name: "BRUNO", shortKey: "1102", publicKey: "+351210000101" }]);
     }
   });
-  it("DDI reaproveitado: a Ana sai e o número público dela vai para uma colega nova, com outro curto", async () => {
+  it("o nome do portal compara-se pela forma: maiúsculas, acentos e telefones no nome não contam", () => {
+    expect(["ANA", "Ana", "ÁNA", " ana ", "ANA - 910000201", "ANA - 910 000 999"].map(portalNameKey)).toEqual(Array(6).fill("ana"));
+    expect(samePortalName("ANA", "BRUNO")).toBe(false);
+    expect(samePortalName(null, "ANA")).toBe(false);
+    expect(groupPortalRows(parsePortalTable("Número;Número curto;Nome de utilizador\n351210000101;1101;ANA\n351210000111;1111;Ana - 910000201").rows).length).toBe(1);
+  });
+  /** Reimportar não traz conflitos nem números a mudar de linha. */
+  const noChange = async (text: string, options = NO) => {
+    const p = await sa().onenetLinesImportPreview({ text, options });
+    expect(p.plan!.conflicts, text).toEqual([]);
+    expect(p.plan!.moves.filter((m) => m.applied), text).toEqual([]);
+    expect(p.plan!.numberUpdates.filter((u) => u.set.lineRef !== undefined || u.set.active === false), text).toEqual([]);
+    return p;
+  };
+  it("R2: um número separado à mão para uma linha sem nome do portal, ligada à ficha, não dá conflito ao reimportar", async () => {
+    const paste = "Número;Número curto;Nome de utilizador\n351210000101;1101;ANA\n351210000111;1111;ANA";
+    await importUsers(paste);
+    const pc = (await lineOf("ANA")).numbers.find((n) => n.shortCode === "1111")!;
+    const { lineId } = await sa().onenetLineNumbersMove({ numbers: [{ id: pc.id, version: pc.version }], newLineName: "Ana PC" });
+    const l = (await sa().onenetLines()).lines.find((x) => x.id === lineId)!;
+    expect(l.oneNetName).toBeNull();
+    await sa().onenetLineEdit({ id: l.id, version: l.version, holder: "colaborador", employeeId: 7 });
+    for (const options of [NO, { ...NO, confirmMoves: true, confirmPhoneChanges: true, confirmConflicts: true }]) {
+      const p = await noChange(paste, options);
+      await sa().onenetLinesImportApply({ text: paste, options, stamp: p.stamp });
+      expect(one(`SELECT lineId FROM central_line_numbers WHERE active = 1 AND shortKey = '1111'`).lineId).toBe(lineId);
+    }
+  });
+  it("R2b: uma linha juntada à mão à linha da ficha não dá conflito ao reimportar", async () => {
+    const paste = "Número;Número curto;Nome de utilizador\n351210000101;1101;ANA\n351210000111;1111;ANA PC";
+    await importUsers(paste);
+    const ana = await lineOf("ANA"), pc = await lineOf("ANA PC");
+    await sa().onenetLineEdit({ id: ana.id, version: ana.version, holder: "colaborador", employeeId: 7 });
+    const into = await lineOf("ANA");
+    await sa().onenetLinesJoin({ fromId: pc.id, fromVersion: pc.version, intoId: into.id, intoVersion: into.version });
+    for (const options of [NO, { ...NO, confirmMoves: true, confirmPhoneChanges: true, confirmConflicts: true }]) {
+      const p = await noChange(paste, options);
+      expect(p.plan!.newLines).toEqual([]);
+      await sa().onenetLinesImportApply({ text: paste, options, stamp: p.stamp });
+      expect(rows("SELECT lineId FROM central_line_numbers WHERE active = 1").map((r) => r.lineId)).toEqual([ana.id, ana.id]);
+    }
+  });
+  it("R3: o mesmo nome noutra forma (maiúsculas, telefone no nome, acentos) não é outra pessoa na linha da ficha", async () => {
+    for (const [from, to] of [["ANA", "Ana"], ["ANA - 910000201", "ANA - 910000999"], ["ANA", "ÁNA"]]) {
+      resetLines();
+      await importUsers(`Número;Número curto;Nome de utilizador\n351210000101;1101;${from}\n351210000102;1102;BRUNO`);
+      const ana = (await sa().onenetLines()).lines.find((l) => l.oneNetName === from)!;
+      await sa().onenetLineEdit({ id: ana.id, version: ana.version, holder: "colaborador", employeeId: 7 });
+      const paste = `Número;Número curto;Nome de utilizador\n351210000101;1101;${to}\n351210000102;1102;BRUNO`;
+      const p = await noChange(paste);
+      expect(p.plan!.newLines).toEqual([]);
+      await sa().onenetLinesImportApply({ text: paste, options: NO, stamp: p.stamp });
+      expect(one("SELECT lineId FROM central_line_numbers WHERE active = 1 AND shortKey = '1101'").lineId).toBe(ana.id);
+      expect(one(`SELECT employeeId FROM central_lines WHERE id = ${ana.id}`).employeeId).toBe(7);
+    }
+  });  it("DDI reaproveitado: a Ana sai e o número público dela vai para uma colega nova, com outro curto", async () => {
     await importUsers("Número;Número curto;Nome de utilizador\n351210000101;1101;ANA\n351210000102;1102;BRUNO");
     const ana = await lineOf("ANA");
     await sa().onenetLineEdit({ id: ana.id, version: ana.version, holder: "colaborador", employeeId: 7 });
