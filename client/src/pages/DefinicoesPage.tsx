@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -34,7 +35,7 @@ import { GooglePushSettings } from "@/components/google/GooglePushSettings";
 import { GoogleContactsSettings } from "@/components/google/GoogleContactsSettings";
 import { GoogleDriveSettings } from "@/components/google/GoogleDriveSettings";
 import { WebAnalyticsSettings } from "@/components/marketing/WebAnalyticsSettings";
-import { AUTOMATION_FLAGS, CRON_SKIP_PROBLEM_DAYS, EXCLUDED_PARKS_SETTING_KEY, FLAG_SETTING_PREFIX, GARAGE_ROLES_SETTING_KEY, LOGIN_CODE_DELIVERY_SETTING_KEY, PARK_ZONES_SETTING_KEY, PRESENCE_FICHA_PREFIX, SETTINGS, TERMINAL_AIRPORTS_SETTING_KEY, parkZonesConflictError, presenceFichaId, validateSetting, type RateEntry } from "@shared/appSettings";
+import { AI_MASTER_FLAG, AUTOMATION_FLAGS, AUTOMATION_SECTIONS, CRON_SKIP_PROBLEM_DAYS, automationSectionNote, flagNeedsAiMaster, groupFlagsBySection, EXCLUDED_PARKS_SETTING_KEY, FLAG_SETTING_PREFIX, GARAGE_ROLES_SETTING_KEY, LOGIN_CODE_DELIVERY_SETTING_KEY, PARK_ZONES_SETTING_KEY, PRESENCE_FICHA_PREFIX, SETTINGS, TERMINAL_AIRPORTS_SETTING_KEY, parkZonesConflictError, presenceFichaId, validateSetting, type RateEntry } from "@shared/appSettings";
 import { effectiveParkZones, unlabeledTerminalZones } from "@shared/serviceGps";
 import { GarageRolesEditor, ParkZonesEditor, parkZonesFromDraft, parkZonesToDraft, type GarageRoleDraft, type ParkZonesDraft } from "@/components/settings/ServiceZonesEditor";
 import { AIRPORT_LABELS, type AirportCityId, type AirportFence } from "@shared/pontoTerminal";
@@ -430,6 +431,22 @@ function AutomationsCard() {
   const isAdminRole = isMultisAdmin(user?.role);
   const canEdit = can(user as any, "definicoes", "edit");
   const q = trpc.settings.flags.list.useQuery();
+  const sections = useMemo(() => groupFlagsBySection(q.data ?? []), [q.data]);
+  const effectiveOf = (name: string) => q.data?.find((x) => x.name === name)?.effective;
+  const aiOff = effectiveOf(AI_MASTER_FLAG) === false;
+  // B4: um link ?abrir=<secção> (ex.: Multis → Perguntas que falharam → ?tab=automacoes&abrir=ia) abre essa secção.
+  const search = useSearch();
+  const sectionFromUrl = (qs: string) => {
+    const v = new URLSearchParams(qs).get("abrir");
+    return v && AUTOMATION_SECTIONS.some((s) => s.key === v) ? v : null;
+  };
+  const [open, setOpen] = useState<string[]>(() => {
+    try { const v = sectionFromUrl(window.location.search); return v ? [v] : []; } catch { return []; }
+  });
+  useEffect(() => {
+    const v = sectionFromUrl(search);
+    if (v) setOpen((o) => (o.includes(v) ? o : [...o, v]));
+  }, [search]);
   const setFlag = trpc.settings.flags.set.useMutation({
     onSuccess: () => { utils.settings.flags.list.invalidate(); utils.settings.values.audit.invalidate(); toast.success("Guardado (aplica-se em até 30 s)."); },
     onError: (e) => {
@@ -446,56 +463,83 @@ function AutomationsCard() {
           Ligar/desligar cada automação. O que se escolhe aqui sobrepõe-se à variável do servidor; "Seguir o servidor" volta ao valor da variável (ou à omissão, se não houver).
         </p>
       </CardHeader>
-      <CardContent className="divide-y">
+      <CardContent>
         {q.isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
         {q.error && <QueryErrorNote error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} what="as automações" />}
-        {q.data?.map((f, i) => {
-          const locked = !canEdit || (!!f.superAdminOnly && !isSuperAdmin);
-          const send = (value: boolean | null) => setFlag.mutate({ name: f.name, value, expectedUpdatedAt: f.updatedAt ?? null });
-          return (
-          <div key={f.name}>
-          {f.group === "ia" && q.data?.[i - 1]?.group !== "ia" && (
-            <div className="pt-4 pb-1 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-semibold flex items-center gap-1"><Sparkles className="h-4 w-4" />Inteligência artificial</span>
-              {isAdminRole && <Link href="/multis/falhas" className="text-xs text-primary underline">Multis: perguntas que falharam →</Link>}
-            </div>
-          )}
-          <div className="py-3 flex items-start gap-3">
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-semibold">{f.label}</div>
-              <div className="text-xs text-muted-foreground">{f.description}</div>
-              <div className="text-xs mt-1">
-                Agora: <b>{f.effective ? "ligado" : "desligado"}</b> <span className="text-muted-foreground">({flagSource(f, f.followsFlag ? q.data?.find((x) => x.name === f.followsFlag)?.label : undefined)})</span>
-                {f.superAdminOnly && <span className="text-muted-foreground"> · só o super admin muda</span>}
-              </div>
-              {f.euVertex && (
-                <p className={`text-xs mt-1 ${f.euVertex.ok ? "text-emerald-700 dark:text-emerald-300" : "text-amber-800 dark:text-amber-300"}`}>
-                  {f.euVertex.ok ? <CheckCircle2 className="inline h-3 w-3 mr-1" /> : <AlertTriangle className="inline h-3 w-3 mr-1" />}{f.euVertex.text}
-                </p>
-              )}
-              <div className="text-[11px] text-muted-foreground mt-0.5 font-mono break-all">
-                {f.name} · variável: {f.envValue == null ? "—" : f.envValue ? "ligado" : "desligado"}{!f.defaultEnabled && " · desligado por omissão"}
-                {f.override != null && <> · <span className="text-primary font-semibold">definido aqui</span>{f.updatedByName ? ` por ${f.updatedByName}` : ""}{f.updatedAt ? ` em ${fmtPTDateTime(f.updatedAt)}` : ""}</>}
-              </div>
-              {f.override != null && (
-                <Button variant="ghost" size="sm" className="h-7 px-2 -ml-2 mt-1 text-xs" disabled={setFlag.isPending || locked}
-                  onClick={() => send(null)}>
-                  <RotateCcw className="h-3 w-3 mr-1" />Seguir o servidor
-                </Button>
-              )}
-            </div>
-            <div className="shrink-0 pt-0.5">
-              <Switch
-                checked={f.effective}
-                disabled={setFlag.isPending || locked}
-                onCheckedChange={(v) => send(v)}
-                aria-label={f.label}
-              />
-            </div>
-          </div>
-          </div>
-          );
-        })}
+        {/* Jorge (18 dez 2026): secções que abrem e fecham, como menus — começam todas fechadas e podem abrir-se várias. */}
+        {sections.length > 0 && (
+          <Accordion type="multiple" value={open} onValueChange={setOpen}>
+            {sections.map((s) => {
+              const on = s.flags.filter((f) => f.effective).length;
+              const note = automationSectionNote(s.key, s.flags, effectiveOf);
+              return (
+                <AccordionItem key={s.key} value={s.key}>
+                  <AccordionTrigger className="py-3">
+                    <span className="flex flex-wrap items-baseline gap-x-2">
+                      <span className="text-sm font-semibold flex items-center gap-1">{s.key === "ia" && <Sparkles className="h-4 w-4" />}{s.label}</span>
+                      <span className="text-xs font-normal text-muted-foreground">{on} de {s.flags.length} ligados</span>
+                      {note && <span className="text-xs font-normal text-amber-800 dark:text-amber-300">{note}</span>}
+                    </span>
+                  </AccordionTrigger>
+                  <AccordionContent className="pb-2">
+                    {s.key === "ia" && isAdminRole && (
+                      <div className="pb-1 flex justify-end">
+                        <Link href="/multis/falhas" className="text-xs text-primary underline">Multis: perguntas que falharam →</Link>
+                      </div>
+                    )}
+                    <div className="divide-y">
+                      {s.flags.map((f) => {
+                        const locked = !canEdit || (!!f.superAdminOnly && !isSuperAdmin);
+                        const send = (value: boolean | null) => setFlag.mutate({ name: f.name, value, expectedUpdatedAt: f.updatedAt ?? null });
+                        return (
+                        <div key={f.name} className="py-3 flex items-start gap-3">
+                          <div className="flex-1 min-w-0">
+                            <div className="text-sm font-semibold">
+                              {f.label}
+                              {f.group === "ia" && s.key !== "ia" && <Badge variant="outline" className="ml-1.5 px-1 py-0 text-[10px] align-middle"><Sparkles className="h-3 w-3 mr-0.5" />IA</Badge>}
+                            </div>
+                            <div className="text-xs text-muted-foreground">{f.description}</div>
+                            <div className="text-xs mt-1">
+                              Agora: <b>{f.effective ? "ligado" : "desligado"}</b> <span className="text-muted-foreground">({flagSource(f, f.followsFlag ? q.data?.find((x) => x.name === f.followsFlag)?.label : undefined)})</span>
+                              {f.superAdminOnly && <span className="text-muted-foreground"> · só o super admin muda</span>}
+                            </div>
+                            {aiOff && flagNeedsAiMaster(f.name) && (
+                              <p className="text-xs mt-1 text-amber-800 dark:text-amber-300">Parado: a IA está desligada no interruptor geral (secção Inteligência artificial).</p>
+                            )}
+                            {f.euVertex && (
+                              <p className={`text-xs mt-1 ${f.euVertex.ok ? "text-emerald-700 dark:text-emerald-300" : "text-amber-800 dark:text-amber-300"}`}>
+                                {f.euVertex.ok ? <CheckCircle2 className="inline h-3 w-3 mr-1" /> : <AlertTriangle className="inline h-3 w-3 mr-1" />}{f.euVertex.text}
+                              </p>
+                            )}
+                            <div className="text-[11px] text-muted-foreground mt-0.5 font-mono break-all">
+                              {f.name} · variável: {f.envValue == null ? "—" : f.envValue ? "ligado" : "desligado"}{!f.defaultEnabled && " · desligado por omissão"}
+                              {f.override != null && <> · <span className="text-primary font-semibold">definido aqui</span>{f.updatedByName ? ` por ${f.updatedByName}` : ""}{f.updatedAt ? ` em ${fmtPTDateTime(f.updatedAt)}` : ""}</>}
+                            </div>
+                            {f.override != null && (
+                              <Button variant="ghost" size="sm" className="h-7 px-2 -ml-2 mt-1 text-xs" disabled={setFlag.isPending || locked}
+                                onClick={() => send(null)}>
+                                <RotateCcw className="h-3 w-3 mr-1" />Seguir o servidor
+                              </Button>
+                            )}
+                          </div>
+                          <div className="shrink-0 pt-0.5">
+                            <Switch
+                              checked={f.effective}
+                              disabled={setFlag.isPending || locked}
+                              onCheckedChange={(v) => send(v)}
+                              aria-label={f.label}
+                            />
+                          </div>
+                        </div>
+                        );
+                      })}
+                    </div>
+                  </AccordionContent>
+                </AccordionItem>
+              );
+            })}
+          </Accordion>
+        )}
       </CardContent>
     </Card>
   );

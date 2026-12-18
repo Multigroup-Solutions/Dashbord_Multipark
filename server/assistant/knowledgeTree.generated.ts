@@ -1941,7 +1941,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "Promoções: decide o supervisor da cidade, o backoffice ou o admin.",
        "children": [],
        "container": false,
-       "chars": 3441
+       "chars": 3463
       }
      ]
     },
@@ -1977,7 +1977,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "Contactos que ainda não são extras (do site, de email ou criados à mão).",
        "children": [],
        "container": false,
-       "chars": 3622
+       "chars": 3643
       },
       {
        "id": "leads-extras.md#candidaturas-do-site-formulario-be-a-driver",
@@ -2399,7 +2399,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "A regra é que cada agente é um utilizador e cada utilizador tem um agente.",
        "children": [],
        "container": false,
-       "chars": 2346
+       "chars": 2382
       },
       {
        "id": "rh-ponto.md#uma-pessoa-contas-e-agentes",
@@ -4286,7 +4286,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "A app Multipark manda um email por cada ocorrência registada (\"Tipo de ocorrência\", \"Matrícula\", \"Observações\", \"Link reserva\").",
        "children": [],
        "container": false,
-       "chars": 938
+       "chars": 961
       },
       {
        "id": "ocorrencias.md#ocorrencias-antigas-do-dashboard",
@@ -4344,7 +4344,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "Os emails para perdidos@ criam o caso sozinhos (como sempre).",
        "children": [],
        "container": false,
-       "chars": 2185
+       "chars": 2208
       },
       {
        "id": "perdidos.md#tratar",
@@ -4450,7 +4450,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "A IA lê cada email das caixas partilhadas (info@, reservas@, cancelamentos…) pelo sentido — não por palavras.",
        "children": [],
        "container": false,
-       "chars": 4164
+       "chars": 4250
       },
       {
        "id": "reclamacoes.md#filtros",
@@ -4701,7 +4701,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "As caixas são as mesmas do WhatsApp: além das que já havia (Reclamações, Perdidos, Críticas, Ocorrências, RH, Info, Comercial…) há Alterações, Cancelamentos…",
        "children": [],
        "container": false,
-       "chars": 5321
+       "chars": 5344
       },
       {
        "id": "comunicacao.md#ligar-whatsapp-e-email-a-partir-das-fichas-ficha-do-cliente",
@@ -5146,7 +5146,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "Confirmação do STOP / INICIAR (sempre).",
        "children": [],
        "container": false,
-       "chars": 1015
+       "chars": 1051
       },
       {
        "id": "whatsapp.md#caixas-por-tema",
@@ -5492,10 +5492,10 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "slug": "automacoes",
        "title": "Automações",
        "level": 2,
-       "summary": "Interruptores de cada automação, incluindo a Inteligência artificial.",
+       "summary": "Interruptores de cada automação, agrupados por secções que abrem e fecham como menus: Extras e escala, WhatsApp, Central Vodafone, Email e notificações…",
        "children": [],
        "container": false,
-       "chars": 3721
+       "chars": 4798
       },
       {
        "id": "definicoes.md#integracoes",
@@ -5784,7 +5784,7 @@ export const KNOWLEDGE_OUTLINE: HelpTreeOutline = {
        "summary": "A IA escreve textos e sugere.",
        "children": [],
        "container": false,
-       "chars": 227
+       "chars": 410
       },
       {
        "id": "ia-no-dashboard.md#so-quando-carregas-no-botao",

@@ -53,7 +53,7 @@ export default function MultisFalhasPage() {
         <h1 className="flex items-center gap-2 text-xl font-bold sm:text-2xl"><MessageSquareWarning className="h-5 w-5" /> Perguntas que falharam</h1>
         <p className="text-sm text-muted-foreground">
           Respostas do Multis com 👎 e as que ele próprio não conseguiu responder (marcadas sozinhas). Servem para melhorar a ajuda e as ferramentas.
-          Os interruptores estão em <Link href="/definicoes?tab=automacoes" className="underline">Definições → Automações</Link>.
+          Os interruptores estão em <Link href="/definicoes?tab=automacoes&abrir=ia" className="underline">Definições → Automações → Inteligência artificial</Link>.
         </p>
       </div>
 

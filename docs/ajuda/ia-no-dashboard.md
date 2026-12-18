@@ -8,7 +8,7 @@ palavras: teto do piloto, gasto do piloto, orçamento do piloto, uso da ia por d
 ---
 # Onde é que a IA trabalha no dashboard
 
-A IA **escreve textos e sugere**. Os números (reservas, extras, avaliação, pontuações) vêm sempre do sistema. Cada funcionalidade tem um interruptor em **Definições → Automações → Inteligência artificial** (só administradores).
+A IA **escreve textos e sugere**. Os números (reservas, extras, avaliação, pontuações) vêm sempre do sistema. Cada funcionalidade tem um interruptor em **Definições → Automações**, na secção do assunto (os do WhatsApp em **WhatsApp**, os das reclamações em **Reclamações e críticas**…), com a etiqueta **IA**; o interruptor geral e os do Multis estão na secção **Inteligência artificial** (só administradores).
 
 **Só quando carregas no botão**
 - **Despesas:** "Extrair com IA" lê a fatura e preenche o formulário. Quem grava és tu.
