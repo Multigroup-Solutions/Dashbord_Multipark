@@ -115,7 +115,7 @@ async function linesCall<T>(work: (lines: typeof import("./centralLines"), db: D
     if (e instanceof lines.CentralLinesInvalid) throw new TRPCError({ code: "BAD_REQUEST", message: e.message });
     const { centralErrCode } = await import("./centralOneNetCalls");
     const code = centralErrCode(e);
-    if (code === "ER_DUP_ENTRY") throw new TRPCError({ code: "CONFLICT", message: "Esse número já está ativo noutra linha. Volta a abrir e refaz." });
+    if (code === "ER_DUP_ENTRY") throw new TRPCError({ code: "CONFLICT", message: "Ficava o mesmo número ativo duas vezes. Nada foi gravado: revê os conflitos." });
     throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: code === "ER_NO_SUCH_TABLE" || code === "ER_BAD_FIELD_ERROR"
       ? "As tabelas da lista de números ainda não existem nesta base de dados (migração 0965 por aplicar)." : `A base de dados não respondeu (${code}).` });
   }

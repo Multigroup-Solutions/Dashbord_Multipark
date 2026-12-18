@@ -251,19 +251,29 @@ async function diffsOf(tx: Db, changes: readonly Change[]): Promise<string[]> {
 
 /** Repõe o antes (ou desativa o que foi criado), com compare-and-set. Devolve as mudanças ao contrário. */
 async function restore(tx: Db, changes: readonly Change[], userId: number, now: string): Promise<Change[]> {
-  const goesOff = (c: Change) => (c.before === null ? 1 : norm(c.before.active) === "0" ? 1 : 0);
-  // primeiro o que fica inativo, para as chaves únicas ficarem livres
-  const ordered = [...changes].sort((a, b) => goesOff(b) - goesOff(a));
-  const inverse: Change[] = [];
-  for (const c of ordered) {
-    const s = SPEC[c.t];
+  // outra vez dentro da transação: entre a verificação e aqui alguém pode ter mexido
+  const rowsNow: Rec[] = [];
+  for (const c of changes) {
     const row = await readOne(tx, c.t, c.id);
-    if (!row) throw new CentralLinesConflict(`${s.label} #${c.id} já não existe.`);
-    // outra vez dentro da transação: entre a verificação e aqui alguém pode ter mexido
-    if (Object.keys(c.after).some((f) => norm(row[f]) !== norm(c.after[f]))) throw new CentralLinesConflict(`${s.label} #${c.id} mudou entretanto.`);
-    const set: Rec = c.before ?? (c.t === "number" ? { active: 0, offBy: "desfazer" } : { active: 0 });
+    if (!row) throw new CentralLinesConflict(`${SPEC[c.t].label} #${c.id} já não existe.`);
+    if (Object.keys(c.after).some((f) => norm(row[f]) !== norm(c.after[f]))) throw new CentralLinesConflict(`${SPEC[c.t].label} #${c.id} mudou entretanto.`);
+    rowsNow.push(row);
+  }
+  // Em dois tempos, como na importação: 1.º os números saem de ativo (as chaves ficam livres); 2.º repõe-se o antes
+  const bumped = new Set<number>();
+  for (let i = 0; i < changes.length; i++) {
+    const c = changes[i];
+    if (c.t !== "number" || Number(rowsNow[i].active) !== 1) continue;
+    await updateVersioned(tx, "central_line_numbers", Number(c.id), Number(rowsNow[i].version), { active: 0 }, userId, now);
+    bumped.add(i);
+  }
+  const inverse: Change[] = [];
+  for (let i = 0; i < changes.length; i++) {
+    const c = changes[i], row = rowsNow[i], s = SPEC[c.t];
+    let set: Rec = c.before ?? (c.t === "number" ? { active: 0, offBy: "desfazer" } : { active: 0 });
+    if (c.t === "number" && !("active" in set)) set = { ...set, active: Number(row.active) };
     if (s.versioned) {
-      await updateVersioned(tx, s.table as "central_lines" | "central_line_numbers", Number(c.id), Number(row.version), set, userId, now);
+      await updateVersioned(tx, s.table as "central_lines" | "central_line_numbers", Number(c.id), Number(row.version) + (bumped.has(i) ? 1 : 0), set, userId, now);
     } else {
       const same = Object.entries(c.after).map(([f, v]) => (v === null ? sql`${col(f)} IS NULL` : sql`${col(f)} = ${dbv(v)}`));
       const res = await tx.execute(sql`UPDATE ${sql.raw(s.table)} SET ${sql.join(Object.entries(set).map(([f, v]) => sql`${col(f)} = ${dbv(v)}`), sql`, `)}
@@ -379,15 +389,21 @@ export async function applyImport(db: Db, userId: number, text: string, opts: Im
       await updateVersioned(tx, "central_lines", u.id, u.version, { ...u.set, importId: opId }, userId, at);
       changes.push({ t: "line", id: u.id, before, after: { ...u.set } });
     }
-    // primeiro os que ficam inativos, para as chaves únicas ficarem livres
-    const updates = [...plan.numberUpdates].sort((a, b) => Number(b.set.active === false) - Number(a.set.active === false));
-    for (const u of updates) {
+    // Em dois tempos: 1.º sai de ativo tudo o que muda (as chaves únicas ficam livres, mesmo numa troca ou
+    // renumeração em cadeia); 2.º escreve-se o fim. A simulação do plano já garantiu que o fim não repete chaves.
+    const live = new Map<number, Rec>();
+    for (const u of plan.numberUpdates) live.set(u.id, (await readOne(tx, "number", u.id)) ?? {});
+    for (const u of plan.numberUpdates) if (Number(live.get(u.id)!.active) === 1) await updateVersioned(tx, "central_line_numbers", u.id, u.version, { active: 0 }, userId, at);
+    for (const u of plan.numberUpdates) {
+      const row = live.get(u.id)!;
+      const wasOn = Number(row.active) === 1;
       const { lineRef: ref, ...rest } = u.set;
       const set: Rec = { ...rest };
       if (ref !== undefined) set.lineId = lineRef(ref);
+      if (!("active" in set)) set.active = wasOn;
       for (const k of Object.keys(set)) if (typeof set[k] === "boolean") set[k] = set[k] ? 1 : 0;
-      const before = pick((await readOne(tx, "number", u.id)) ?? {}, Object.keys(set));
-      await updateVersioned(tx, "central_line_numbers", u.id, u.version, { ...set, importId: opId }, userId, at);
+      const before = pick(row, Object.keys(set));
+      await updateVersioned(tx, "central_line_numbers", u.id, u.version + (wasOn ? 1 : 0), { ...set, importId: opId }, userId, at);
       changes.push({ t: "number", id: u.id, before, after: set });
     }
     for (const n of plan.newNumbers) {
@@ -525,6 +541,7 @@ export async function editNumber(db: Db, userId: number, e: NumberEdit, now = Da
   if (e.active !== undefined && e.active !== n.active) Object.assign(set, { active: e.active ? 1 : 0, offBy: e.active ? null : "manual" });
   if (!Object.keys(set).length) return { operationId: 0 };
   if (set.active === 1) {
+    if (!state.lines.find((l) => l.id === n.lineId)?.active) throw new CentralLinesInvalid("A linha deste número está inativa: ativa primeiro a linha.");
     const clash = state.numbers.some((o) => o.active && o.id !== n.id && [o.shortKey, o.publicKey].some((k) => k && (k === n.shortKey || k === n.publicKey)));
     if (clash) throw new CentralLinesConflict("Já há um número ativo com a mesma chave.");
   }
@@ -541,6 +558,7 @@ export async function editNumber(db: Db, userId: number, e: NumberEdit, now = Da
 /** Um número escrito à mão (ex.: um curto que o portal não mostra). */
 export async function addManualNumber(db: Db, userId: number, a: { lineId: number; shortCode: string; publicNumber?: string | null; device: LineDevice; note?: string | null }, now = Date.now()): Promise<{ id: number; operationId: number }> {
   const l = await lineRow(db, a.lineId);
+  if (!l.active) throw new CentralLinesInvalid("Essa linha está inativa: ativa-a primeiro.");
   const code = a.shortCode.replace(/\s+/g, "");
   if (!/^\d{1,15}$/.test(code)) throw new CentralLinesInvalid("O curto leva só algarismos.");
   const shortKey = centralTargetKey(code)!;

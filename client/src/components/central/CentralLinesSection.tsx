@@ -150,9 +150,10 @@ function ImportPreviewView({ preview, stale }: { preview: Preview; stale: boolea
           {p.blocked && <p className="font-medium text-red-700 dark:text-red-400">{p.blocked}</p>}
           {p.warnings.map((w, i) => <p key={i} className="text-amber-700 dark:text-amber-400">{w}</p>)}
           {p.phoneChanges.length > 0 && <Details title={`Curtos com outro número público (${p.phoneChanges.length})`} open items={p.phoneChanges.map((c) => `${c.shortCode} (linha #${c.lineId}): ${c.from ?? "sem número"} → ${c.to ?? "sem número"}${c.applied ? ": o antigo fica inativo e entra um novo" : ": fica como está (só com a confirmação)"}`)} />}
+          {p.renumbers.length > 0 && <Details title={`Mudam de curto, com o mesmo número público (${p.renumbers.length})`} open items={p.renumbers.map((r) => `linha #${r.lineId}: ${r.from} → ${r.to}`)} />}
           {p.renames.length > 0 && <Details title={`Linhas que mudam de nome (${p.renames.length})`} open items={p.renames.map((r) => `#${r.lineId}: ${r.from} → ${r.to}`)} />}
           {p.moves.length > 0 && <Details title={`Mudam de linha (${p.moves.length})`} items={p.moves.map((m) => `${m.shortCode}: da linha #${m.fromLineId} para ${m.to}${m.applied ? "" : " (só com a confirmação)"}`)} />}
-          {p.conflicts.length > 0 && <Details title={`Conflitos (${p.conflicts.length})`} items={p.conflicts.map((c) => `${c.shortCode} ↔ ${c.withShortCode} (linha #${c.withLineId}): ${c.reason}${c.applied ? "" : " (fica como está)"}`)} />}
+          {p.conflicts.length > 0 && <Details title={`Conflitos (${p.conflicts.length})`} items={p.conflicts.map((c) => `${c.shortCode}${c.withNumberId !== null ? ` ↔ ${c.withShortCode} (linha #${c.withLineId})` : ""}: ${c.reason}${c.applied ? "" : " (fica como está)"}`)} />}
           {p.missing.length > 0 && <Details title={`Deixaram de vir (${p.missing.length})`} items={p.missing.map((m) => `${m.shortCode} (linha #${m.lineId})${m.applied ? ": desativa-se" : ": fica ativo"}`)} />}
           {preview.missedBack > 0 && <p>Ao desativar, {preview.missedBack} perdidas dos últimos 30 dias voltam a contar.</p>}
           {preview.groups.length > 0 && <Details title={`Números novos por linha (${preview.groups.length})`} items={preview.groups.map((g) => `${g.name} (${g.line}): ${g.numbers.join(", ")}`)} />}

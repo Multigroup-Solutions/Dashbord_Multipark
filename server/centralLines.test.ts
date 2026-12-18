@@ -92,6 +92,11 @@ const importUsers = async (text = USERS, options = NO) => {
   return sa().onenetLinesImportApply({ text, options, stamp: p.stamp });
 };
 const lineOf = async (name: string) => (await sa().onenetLines()).lines.find((l) => l.displayName === name)!;
+type ActiveRow = { line: string; shortKey: string; publicKey: string | null };
+const sortActive = (xs: readonly ActiveRow[]) => [...xs].map((x) => ({ line: x.line, shortKey: x.shortKey, publicKey: x.publicKey })).sort((a, b) => `${a.shortKey}|${a.publicKey}|${a.line}`.localeCompare(`${b.shortKey}|${b.publicKey}|${b.line}`));
+/** O que está ativo na BD: chaves e nome da linha. */
+const activeNow = () => sortActive(rows("SELECT l.displayName AS line, n.shortKey, n.publicKey FROM central_line_numbers n JOIN central_lines l ON l.id = n.lineId WHERE n.active = 1"));
+const resetLines = () => run("DELETE FROM central_line_numbers; DELETE FROM central_lines; DELETE FROM central_imports;");
 
 beforeEach(() => {
   const { DatabaseSync } = (process as any).getBuiltinModule("node:sqlite");
@@ -263,7 +268,8 @@ describe("importar do portal", () => {
     await sa().onenetLinesImportApply({ text: USERS, options: NO, stamp: p.stamp });
     expect(rows("SELECT shortCode FROM central_line_numbers WHERE active = 1 AND shortCode = '1102'")).toHaveLength(1);
     await expect(sa().onenetLineNumberAdd({ lineId: mesa.id, shortCode: "1103", device: "fixo" })).rejects.toMatchObject({ code: "CONFLICT" });
-  });  it("o curto sozinho não decide: reaproveitado por outra pessoa fica em conflito e o nome da linha não muda", async () => {
+  });
+  it("o curto sozinho não decide: reaproveitado por outra pessoa fica em conflito e o nome da linha não muda", async () => {
     await importUsers();
     const reused = USERS.replace("351210000102;1102;PDA 102 PORTO", "351210000109;1102;NOVA PESSOA");
     const p = await sa().onenetLinesImportPreview({ text: reused, options: NO });
@@ -282,21 +288,135 @@ describe("importar do portal", () => {
     await sa().onenetLinesUndo({ id, kind: "importacao" });
     expect(one("SELECT publicKey FROM central_line_numbers WHERE active = 1 AND shortCode = '1102'").publicKey).toBe("+351210000102");
   });
-  it("dois curtos trocados entre duas pessoas: por omissão nada muda, nem os nomes; com a confirmação cada curto vai para a pessoa certa", async () => {
+  it("dois curtos trocados entre duas pessoas (cada uma com o seu número público): é renumeração, cada curto vai para a pessoa certa, e desfaz-se", async () => {
     const before = "Número;Número curto;Nome de utilizador\n351210000101;1101;ANA\n351210000102;1102;BRUNO";
     const swapped = "Número;Número curto;Nome de utilizador\n351210000101;1102;ANA\n351210000102;1101;BRUNO";
     await importUsers(before);
-    const active = () => rows("SELECT l.displayName AS line, n.shortCode, n.publicKey FROM central_line_numbers n JOIN central_lines l ON l.id = n.lineId WHERE n.active = 1 ORDER BY n.shortCode");
-    const start = active();
+    const start = activeNow();
     const p = await sa().onenetLinesImportPreview({ text: swapped, options: NO });
-    expect(p.plan!.phoneChanges.map((c) => [c.shortCode, c.from, c.to, c.applied])).toEqual([["1102", "+351210000102", "+351210000101", false], ["1101", "+351210000101", "+351210000102", false]]);
+    expect(p.plan!.phoneChanges).toEqual([]);
+    expect(p.plan!.conflicts).toEqual([]);
     expect(p.plan!.renames).toEqual([]);
-    expect(p.plan!.lineUpdates).toEqual([]);
-    await sa().onenetLinesImportApply({ text: swapped, options: NO, stamp: p.stamp });
-    expect(active()).toEqual(start);
-    expect((await sa().onenetLines()).lines.map((l) => l.displayName).sort()).toEqual(["ANA", "BRUNO"]);
-    await importUsers(swapped, { ...NO, confirmPhoneChanges: true });
-    expect(active()).toEqual([{ line: "BRUNO", shortCode: "1101", publicKey: "+351210000102" }, { line: "ANA", shortCode: "1102", publicKey: "+351210000101" }]);
+    expect(p.plan!.renumbers.map((r) => [r.from, r.to])).toEqual([["1101", "1102"], ["1102", "1101"]]);
+    const { id } = await sa().onenetLinesImportApply({ text: swapped, options: NO, stamp: p.stamp });
+    expect(activeNow()).toEqual([{ line: "BRUNO", shortKey: "1101", publicKey: "+351210000102" }, { line: "ANA", shortKey: "1102", publicKey: "+351210000101" }]);
+    await sa().onenetLinesUndo({ id, kind: "importacao" });
+    expect(activeNow()).toEqual(start);
+  });
+  it("cenário 1 da auditoria: a ANA passa a 1105 e o BRUNO fica com o 1101 dela (nas duas ordens, com e sem \"Desativar\")", async () => {
+    const before = "Número;Número curto;Nome de utilizador\n351210000101;1101;ANA\n351210000102;1102;BRUNO";
+    const pastes = ["Número;Número curto;Nome de utilizador\n351210000101;1105;ANA\n351210000102;1101;BRUNO", "Número;Número curto;Nome de utilizador\n351210000102;1101;BRUNO\n351210000101;1105;ANA"];
+    for (const paste of pastes) {
+      for (const deactivateMissing of [false, true]) {
+        resetLines();
+        await importUsers(before);
+        const options = { ...NO, deactivateMissing, confirmPhoneChanges: true };
+        const p = await sa().onenetLinesImportPreview({ text: paste, options });
+        expect(p.plan!.conflicts, paste).toEqual([]);
+        expect(p.plan!.phoneChanges).toEqual([]);
+        expect(p.plan!.numberUpdates.every((u) => u.set.active !== false)).toBe(true);
+        await sa().onenetLinesImportApply({ text: paste, options, stamp: p.stamp });
+        expect(activeNow()).toEqual([{ line: "BRUNO", shortKey: "1101", publicKey: "+351210000102" }, { line: "ANA", shortKey: "1105", publicKey: "+351210000101" }]);
+        expect(activeNow()).toEqual(sortActive(p.plan!.finalActive));
+      }
+    }
+    // sem confirmação nenhuma: o mesmo resultado, e nenhum conflito falso no 1101
+    resetLines();
+    await importUsers(before);
+    const p = await sa().onenetLinesImportPreview({ text: pastes[0], options: NO });
+    expect(p.plan!.conflicts).toEqual([]);
+    await sa().onenetLinesImportApply({ text: pastes[0], options: NO, stamp: p.stamp });
+    expect(activeNow().map((x) => x.shortKey)).toEqual(["1101", "1105"]);
+  });
+  it("cenário 2 da auditoria: a A fica com o curto da B, que não vem — conflito na pré-visualização, nunca o índice único", async () => {
+    await importUsers("Número;Número curto;Nome de utilizador\n351210000101;1101;ANA\n351210000102;1102;BRUNO");
+    const start = activeNow();
+    const paste = "Número;Número curto;Nome de utilizador\n351210000101;1102;ANA";
+    const p = await sa().onenetLinesImportPreview({ text: paste, options: NO });
+    expect(p.plan!.conflicts).toMatchObject([{ shortCode: "1102", withShortCode: "1102", applied: false }]);
+    expect(sortActive(p.plan!.finalActive)).toEqual(start);
+    await sa().onenetLinesImportApply({ text: paste, options: NO, stamp: p.stamp });
+    expect(activeNow()).toEqual(start);
+    // com "Aceitar os conflitos": a B fica inativa e a A passa a 1102
+    const ok = await sa().onenetLinesImportPreview({ text: paste, options: { ...NO, confirmConflicts: true } });
+    expect(ok.plan!.conflicts).toMatchObject([{ shortCode: "1102", applied: true }]);
+    await sa().onenetLinesImportApply({ text: paste, options: { ...NO, confirmConflicts: true }, stamp: ok.stamp });
+    expect(activeNow()).toEqual([{ line: "ANA", shortKey: "1102", publicKey: "+351210000101" }]);
+  });
+  it("colagens aleatórias pequenas: a BD fica como o plano previu, sem chaves repetidas, e cada linha colada aplicada tem o seu número ativo", async () => {
+    let seed = 20261218; // mulberry32: determinista
+    const rnd = (n: number) => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return (((x ^ (x >>> 14)) >>> 0) / 4294967296 * n) | 0;
+    };
+    const people = ["ANA", "BRUNO", "CARLA", "DUARTE"];
+    const table = (xs: Array<[string, string, string]>) => ["Número;Número curto;Nome de utilizador", ...xs.map(([pub, code, name]) => `${pub};${code};${name}`)].join("\n");
+    const seen = { applied: 0, renumber: 0, person: 0, blocked: 0, othersOff: 0, missingOff: 0, newLines: 0 };
+    for (let round = 0; round < 150; round++) {
+      resetLines();
+      const np = 2 + rnd(3), nc = 2 + rnd(3);
+      const codes = Array.from({ length: Math.max(np, nc) }, (_, i) => String(1101 + i));
+      const pub = (i: number) => `35121000010${i + 1}`;
+      // às vezes há linhas fixas que vêm sempre, para "Desativar os que deixaram de vir" caber nos 20 %
+      const fillers: Array<[string, string, string]> = rnd(2) ? Array.from({ length: 6 }, (_, i) => [`35121000030${i}`, String(1301 + i), `FIXA ${i}`]) : [];
+      await importUsers(table([...people.slice(0, np).map((name, i): [string, string, string] => [pub(i), codes[i], name]), ...fillers]));
+      const paste: Array<[string, string, string]> = [...fillers];
+      for (let i = 0; i < np; i++) if (rnd(4) > 0) paste.push([rnd(5) === 0 ? `35121000019${i}` : pub(i), codes[rnd(nc)], rnd(6) === 0 ? `NOVA ${i}` : people[rnd(5) === 0 ? rnd(np) : i]]);
+      if (!paste.length) paste.push([pub(0), codes[0], people[0]]);
+      const options = { confirmMoves: rnd(2) === 1, confirmConflicts: rnd(2) === 1, deactivateMissing: rnd(3) === 0, confirmPhoneChanges: rnd(2) === 1 };
+      const text = table(paste);
+      const p = await sa().onenetLinesImportPreview({ text, options });
+      const what = `${round}: ${JSON.stringify({ paste, options })}`;
+      if (!p.plan) { expect(p.errors.join ? p.errors.length : 0, what).toBeGreaterThan(0); continue; } // o mesmo curto duas vezes: o leitor recusa
+      if (p.plan!.blocked) { await expect(sa().onenetLinesImportApply({ text, options, stamp: p.stamp }), what).rejects.toMatchObject({ code: "BAD_REQUEST" }); continue; }
+      const before = activeNow();
+      const { id } = await sa().onenetLinesImportApply({ text, options, stamp: p.stamp });
+      const q = p.plan!;
+      seen.applied++; seen.renumber += +!!q.renumbers.length; seen.person += +q.phoneChanges.some((c) => c.applied); seen.blocked += +q.conflicts.some((c) => !c.applied);
+      seen.othersOff += +q.conflicts.some((c) => c.applied); seen.missingOff += +q.missing.some((m) => m.applied); seen.newLines += +!!q.newLines.length;
+      const now = activeNow();
+      expect(now, what).toEqual(sortActive(p.plan!.finalActive));
+      const keys = now.flatMap((x) => [x.shortKey, x.publicKey].filter(Boolean));
+      expect(new Set(keys).size, what).toBe(keys.length);
+      const blocked = new Set(p.plan!.conflicts.filter((c) => !c.applied).map((c) => c.shortCode));
+      for (const [pubN, code] of paste) {
+        if (blocked.has(code)) continue;
+        expect(now.some((x) => x.shortKey === code && x.publicKey === `+${pubN}`), `${what} → ${code}`).toBe(true);
+      }
+      // e desfaz-se para o que estava
+      await sa().onenetLinesUndo({ id, kind: "importacao" });
+      expect(activeNow(), `${what} (desfeita)`).toEqual(before);
+    }
+    // as colagens passaram mesmo pelos casos difíceis
+    for (const [k, v] of Object.entries(seen)) expect(v, k).toBeGreaterThan(0);
+  });
+  it("mudou de pessoa num \"Não atribuído\": fica na mesma linha (sem colaborador); confirmado mas em conflito não diz \"aplicado\"", async () => {
+    await importUsers();
+    const old = one("SELECT id, lineId FROM central_line_numbers WHERE shortCode = '1103'");
+    const other = USERS.replace("351210000103;1103;", "351210000108;1103;");
+    expect(other).not.toBe(USERS);
+    await importUsers(other, { ...NO, confirmPhoneChanges: true });
+    expect(one("SELECT lineId, publicKey FROM central_line_numbers WHERE active = 1 AND shortCode = '1103'")).toEqual({ lineId: old.lineId, publicKey: "+351210000108" });
+    expect(one(`SELECT active FROM central_line_numbers WHERE id = ${old.id}`).active).toBe(0);
+    // o 1102 passaria a ter o público de um número escrito à mão: confirmado, mas bloqueado pelo conflito
+    const mesa = await lineOf("MESA 101 LISBOA");
+    await sa().onenetLineNumberAdd({ lineId: mesa.id, shortCode: "1199", publicNumber: "351210000107", device: "fixo" });
+    const clash = other.replace("351210000102;1102;PDA 102 PORTO", "351210000107;1102;PDA 102 PORTO");
+    const p = await sa().onenetLinesImportPreview({ text: clash, options: { ...NO, confirmPhoneChanges: true } });
+    expect(p.plan!.phoneChanges).toMatchObject([{ shortCode: "1102", applied: false }]);
+    expect(p.plan!.conflicts).toMatchObject([{ shortCode: "1102", withShortCode: "1199", applied: false }]);
+  });
+  it("numa linha inativa não se acrescenta nem se reativa um número", async () => {
+    await importUsers();
+    const pda = await lineOf("PDA 102 PORTO");
+    const n = pda.numbers[0];
+    await sa().onenetLineNumberEdit({ id: n.id, version: n.version, active: false });
+    await sa().onenetLineEdit({ id: pda.id, version: pda.version, active: false });
+    await expect(sa().onenetLineNumberAdd({ lineId: pda.id, shortCode: "1198", device: "fixo" })).rejects.toThrow(/inativa/);
+    const off = (await sa().onenetLines()).lines.find((l) => l.id === pda.id)!.numbers[0];
+    await expect(sa().onenetLineNumberEdit({ id: off.id, version: off.version, active: true })).rejects.toThrow(/inativa/);
   });
   it("juntar ou mudar números para uma linha inativa é recusado", async () => {
     await importUsers();
@@ -347,7 +467,8 @@ describe("desfazer", () => {
     await expect(sa().onenetLinesUndo({ id: off.operationId, kind: "edicao" })).rejects.toMatchObject({ code: "CONFLICT" });
     expect(one(`SELECT active FROM central_line_numbers WHERE id = ${n.id}`).active).toBe(0);
     expect(one(`SELECT undoneAt FROM central_imports WHERE id = ${off.operationId}`).undoneAt).toBeNull();
-  });  it("compare-and-set: uma edição com a versão velha é recusada", async () => {
+  });
+  it("compare-and-set: uma edição com a versão velha é recusada", async () => {
     await importUsers();
     const mesa = await lineOf("MESA 101 LISBOA");
     await sa().onenetLineEdit({ id: mesa.id, version: mesa.version, kind: "pessoa" });
@@ -462,7 +583,8 @@ describe("o que a API manda a quem não é super admin", () => {
     }
     expect(targetView(emptyBook(), "510", false)).toMatchObject({ id: "510", code: "510" });
     expect(targetView(emptyBook(), "sip:mesa", true).id).toBe("sip:mesa");
-  });  it("a gestão da lista é só do super admin, e o MCP não lhe chega", async () => {
+  });
+  it("a gestão da lista é só do super admin, e o MCP não lhe chega", async () => {
     for (const role of ["admin", "frontoffice"]) {
       await expect(as(role, 9).onenetLines()).rejects.toMatchObject({ code: "FORBIDDEN" });
       await expect(as(role, 9).onenetLinesImportApply({ text: USERS, options: NO, stamp: "x" })).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -519,7 +641,8 @@ describe("chaves antigas e curtos antigos", () => {
     const d = await sa().onenetLines();
     expect(d.oldKeys).toBeNull();
     expect(d.operations.length).toBeGreaterThan(0);
-  });  it("curtos antigos: juntam-se à linha do novo como computador, com a nota; o que não tem novo fica de fora", async () => {
+  });
+  it("curtos antigos: juntam-se à linha do novo como computador, com a nota; o que não tem novo fica de fora", async () => {
     await importUsers();
     const p = await sa().onenetOldShortsPreview({ text: "12345678;41101\n87654321;9999" });
     expect(p.rows.map((r) => r.status)).toEqual(["novo", "sem_novo"]);
