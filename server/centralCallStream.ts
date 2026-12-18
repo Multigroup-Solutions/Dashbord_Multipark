@@ -13,16 +13,20 @@ import type { Express, Request, Response } from "express";
 import { TRPCError } from "@trpc/server";
 import { protectedProcedure, router } from "./_core/trpc";
 import { requireAccess } from "./_core/access";
-import { centralDb, centralErrCode, centralPopupEnabled, numbersOfUser, streamCallsFor } from "./centralOneNetCalls";
+import { centralCallsVisibleTo, centralDb, centralErrCode, centralPopupEnabled, numbersOfUser, streamCallsFor } from "./centralOneNetCalls";
 import { CENTRAL_CALL_STREAM_PATH } from "../shared/centralPhoneCalls";
 import {
   CALL_STREAM_HARD_STOP_MS, CALL_STREAM_MAX_DB_ERRORS, CALL_STREAM_MAX_MS, CALL_STREAM_PING_MS, CALL_STREAM_RETRY_MS, CALL_STREAM_TICK_MS, diffRinging, formatSseEvent, ringingIds,
 } from "../shared/whatsappCallSignal";
 
-/** Os números em que a pessoa deve ver o aviso; vazio = não há nada para ouvir. */
+/**
+ * Os números em que a pessoa deve ver o aviso; vazio = não há nada para ouvir.
+ * Com "mostrar as chamadas à equipa" desligado, só o super admin (fase 3A).
+ */
 export async function popupNumbers(user: { id: number; role: string }): Promise<string[]> {
   requireAccess(user, "central", "view", { allowOwn: true });
-  return (await centralPopupEnabled()) ? numbersOfUser(await centralDb(), user.id) : [];
+  if (!(await centralPopupEnabled()) || !(await centralCallsVisibleTo(user))) return [];
+  return numbersOfUser(await centralDb(), user.id);
 }
 
 /** Router interno (não faz parte do appRouter), só para a ligação passar pelo `protectedProcedure`. */

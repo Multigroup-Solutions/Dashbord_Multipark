@@ -95,7 +95,10 @@ const store = (n: RawNotice, kind = "evento") => {
 const T = (hms: string) => Date.parse(`2026-12-17T${hms}Z`);
 const NOW = T("12:00:00");
 const as = (role: string, id = 1) => centralRouter.createCaller({ user: { id, role, name: "Ana", isActive: 1, accessOverrides: {} }, req: { headers: {} }, res: {} } as any);
-const turn = (calls: boolean | null, popup: boolean | null) => { setCachedFeatureOverride("CENTRAL_ONENET_CALLS", calls); setCachedFeatureOverride("CENTRAL_ONENET_POPUP", popup); };
+/** `team` = "mostrar as chamadas à equipa" (fase 3A); estes testes são do comportamento com ele ligado. */
+const turn = (calls: boolean | null, popup: boolean | null, team: boolean | null = calls === null ? null : true) => {
+  setCachedFeatureOverride("CENTRAL_ONENET_CALLS", calls); setCachedFeatureOverride("CENTRAL_ONENET_POPUP", popup); setCachedFeatureOverride("CENTRAL_ONENET_TEAM", team);
+};
 const person = (target: string, userId: number, removed = false) => run(`INSERT INTO central_number_people (target, userId, addedAt, removedAt) VALUES ('${target}', ${userId}, '2026-12-17', ${removed ? "'2026-12-17'" : "NULL"})`);
 let warn: ReturnType<typeof vi.spyOn>;
 
@@ -454,7 +457,8 @@ describe("o que cada pessoa vê", () => {
       const n = (await as(role, id).missed()).groups.length;
       h.queries = [];
       expect(await as(role, id).missedCount(), `${role} ${id}`).toBe(n);
-      expect(h.queries.length).toBeLessThanOrEqual(role === "admin" ? 1 : 2);
+      // a lista de números da central (fase 3A) é uma leitura à parte, sem chamadas
+      expect(h.queries.filter((s) => !/central_line/.test(s)).length).toBeLessThanOrEqual(role === "admin" ? 1 : 2);
     }
     await expect(as("extra", 4).missedCount()).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
@@ -585,11 +589,16 @@ describe("quem é", () => {
   });
   it("interno: 1410 mostra o nome do 410, com o número que veio; o próprio 1410 tem prioridade", async () => {
     await applyNotices(db, [notice(now(), "IncomingCall", { remote: "1410", session: "int" })]);
-    expect((await who())["1410"]).toEqual({ kind: "Interna", name: "Número interno 1410", href: null });
+    // fase 3A: o número de uma chamada interna só vai ao super admin; aos outros vai o nome
+    const sa = () => who("super_admin", 3);
+    expect((await sa())["1410"]).toEqual({ kind: "Interna", name: "Número interno 1410", href: null });
     run("INSERT INTO central_numbers (target, name, createdAt) VALUES ('410', 'Receção', '2026-12-17')");
-    expect((await who())["1410"]).toMatchObject({ name: "Receção" });
+    expect((await sa())["1410"]).toMatchObject({ name: "Receção", probable: true });
     run("INSERT INTO central_numbers (target, name, createdAt) VALUES ('1410', 'Armazém', '2026-12-17')");
-    expect((await who())["1410"]).toMatchObject({ name: "Armazém" });
+    expect((await sa())["1410"]).toMatchObject({ name: "Armazém" });
+    expect((await sa())["1410"]).not.toHaveProperty("probable");
+    const forAdmin = (await as("admin", 9).calls()).calls.find((c) => c.internal);
+    expect(forAdmin).toMatchObject({ phone: null, who: { kind: "Interna", name: "Armazém", code: "1410" } });
     // só para mostrar: estar no 510 não dá acesso ao 1510
     await applyNotices(db, [notice(now(), "IncomingCall", { target: "1510", session: "outro" })]);
     person("510", 1);
@@ -756,14 +765,14 @@ describe("aviso no ecrã", () => {
 
 describe("desligado = como hoje", () => {
   it("vêm desligados e são do super admin", () => {
-    for (const n of ["CENTRAL_ONENET_CALLS", "CENTRAL_ONENET_POPUP"]) expect(AUTOMATION_FLAGS.find((f) => f.name === n)).toMatchObject({ defaultEnabled: false, superAdminOnly: true });
+    for (const n of ["CENTRAL_ONENET_CALLS", "CENTRAL_ONENET_POPUP", "CENTRAL_ONENET_TEAM"]) expect(AUTOMATION_FLAGS.find((f) => f.name === n)).toMatchObject({ defaultEnabled: false, superAdminOnly: true });
   });
   it("sem registo: nenhuma consulta, nem com o aviso ligado", async () => {
     person("510", 1);
     for (const calls of [null, false]) {
       turn(calls, true); h.queries = [];
       const ana = as("frontoffice", 1);
-      expect(await ana.setup()).toEqual({ calls: false, popup: false });
+      expect(await ana.setup()).toEqual({ calls: false, popup: false, hidden: false });
       expect(await ana.ringing()).toEqual({ on: false, calls: [] });
       expect(await ana.ringingBooking({ id: 1 })).toEqual({ status: "not_ringing" });
       await expect(ana.calls()).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
@@ -772,13 +781,13 @@ describe("desligado = como hoje", () => {
       expect(h.queries).toEqual([]);
     }
     turn(true, null);
-    expect(await as("frontoffice", 1).setup()).toEqual({ calls: true, popup: false });
+    expect(await as("frontoffice", 1).setup()).toEqual({ calls: true, popup: false, hidden: false });
     turn(true, true);
-    expect(await as("frontoffice", 1).setup()).toEqual({ calls: true, popup: true });
-    expect(await as("frontoffice", 7).setup()).toEqual({ calls: true, popup: false });
+    expect(await as("frontoffice", 1).setup()).toEqual({ calls: true, popup: true, hidden: false });
+    expect(await as("frontoffice", 7).setup()).toEqual({ calls: true, popup: false, hidden: false });
   });
   it("a página: desligada é só o histórico; o aviso só se monta com o interruptor e um número, e não faz som", () => {
-    expect(readFileSync("client/src/pages/CentralPage.tsx", "utf8")).toContain("setup.data?.calls ? <LiveCentral /> : <ConsoleHistory />");
+    expect(readFileSync("client/src/pages/CentralPage.tsx", "utf8")).toContain("setup.data?.calls ? <LiveCentral /> : <ConsoleHistory hiddenLive={!!setup.data?.hidden} />");
     expect(readFileSync("client/src/components/DashboardLayout.tsx", "utf8")).toContain("{centralSetup.data?.popup && <CentralCallAlert />}");
     expect(readFileSync("client/src/components/central/CentralCallAlert.tsx", "utf8")).not.toMatch(/Audio|ringtone|\.play\(/i);
     for (const f of ["server/_core/api-entry.ts", "server/_core/index.ts"]) expect(readFileSync(f, "utf8")).toContain("registerCentralCallStreamRoute(app);");
@@ -822,13 +831,60 @@ describe("migração 0960", () => {
 });
 
 // Fica no fim: o resetModules troca os módulos que os imports dinâmicos vão buscar.
+describe("mostrar as chamadas à equipa (fase 3A, decisão de 18 dez)", () => {
+  const fakeRes = () => {
+    const on: Record<string, () => void> = {};
+    const res: any = { code: 0, out: "", status(c: number) { res.code = c; return res; }, setHeader() {}, flushHeaders() {}, write(s: string) { res.out += s; }, end() {}, on(e: string, f: () => void) { on[e] = f; }, close: () => on.close?.() };
+    return res;
+  };
+  const listen = (user: any) => { h.user = { name: "x", isActive: 1, accessOverrides: {}, ...user }; const res = fakeRes(); return { res, done: handleCentralCallStream({ headers: {} } as any, res) }; };
+  beforeEach(async () => {
+    person("510", 1); person("510", 3); person("510", 9);
+    // uma perdida de fora e uma a tocar no 510
+    await applyNotices(db, [notice(Date.now() - 120_000, "IncomingCall", { session: "p", remote: ` ${OUT}` }), notice(Date.now() - 100_000, "MissedCall", { session: "p" }),
+      notice(Date.now() - 5_000, "IncomingCall", { session: "t", remote: ` ${OUT2}` })]);
+  });
+  it("desligado: o admin e quem está no número não recebem nada (sem erro); o super admin vê tudo", async () => {
+    turn(true, true, false);
+    for (const [role, id] of [["admin", 9], ["frontoffice", 1]] as const) {
+      const u = as(role, id);
+      expect(await u.setup(), role).toEqual({ calls: false, popup: false, hidden: true });
+      expect(await u.calls(), role).toMatchObject({ hidden: true, calls: [], numbers: [] });
+      expect(await u.missed(), role).toMatchObject({ hidden: true, groups: [] });
+      expect(await u.missedCount(), role).toBe(0);
+      expect(await u.ringing(), role).toEqual({ on: false, calls: [] });
+      expect(await u.ringingBooking({ id: 2 }), role).toEqual({ status: "not_ringing" });
+      await expect(u.missedHandled({ ids: [1], handled: true }), role).rejects.toMatchObject({ code: "FORBIDDEN" });
+      const s = listen({ id, role }); await s.done; expect(s.res.code, role).toBe(204);
+    }
+    const sa = as("super_admin", 3);
+    expect(await sa.setup()).toEqual({ calls: true, popup: true, hidden: false });
+    expect((await sa.calls()).calls.length).toBe(2);
+    expect((await sa.missed()).groups).toHaveLength(1);
+    expect(await sa.missedCount()).toBe(1);
+    expect((await sa.ringing()).calls).toHaveLength(1);
+  });
+  it("ligado: as regras de antes (cada um os seus números; admin todas)", async () => {
+    turn(true, true, true);
+    expect((await as("frontoffice", 1).calls()).calls.length).toBe(2);
+    expect((await as("frontoffice", 2).calls()).calls).toEqual([]);
+    expect(await as("admin", 9).missedCount()).toBe(1);
+    expect((await as("frontoffice", 1).ringing()).calls).toHaveLength(1);
+    expect(await as("frontoffice", 1).setup()).toEqual({ calls: true, popup: true, hidden: false });
+  });
+  it("o ecrã diz porquê, numa frase curta", () => {
+    expect(readFileSync("client/src/components/central/CentralLiveCalls.tsx", "utf8")).toContain("CENTRAL_HIDDEN_NOTE");
+    expect(readFileSync("client/src/pages/CentralPage.tsx", "utf8")).toContain("hiddenLive ? CENTRAL_HIDDEN_NOTE");
+  });
+});
+
 describe("duas instâncias sobre a mesma base de dados", () => {
   it("o sinal vem de uma e a pergunta cai na outra, com a leitura do stream ainda fresca: vê o início e o fim", async () => {
     person("510", 1);
     vi.resetModules();
     const b = { calls: await import("./centralOneNetCalls"), router: (await import("./centralRouter")).centralRouter, flags: await import("./_core/featureFlags") };
     expect(b.calls.streamCallsFor).not.toBe(streamCallsFor);
-    for (const f of ["CENTRAL_ONENET_CALLS", "CENTRAL_ONENET_POPUP"]) b.flags.setCachedFeatureOverride(f, true);
+    for (const f of ["CENTRAL_ONENET_CALLS", "CENTRAL_ONENET_POPUP", "CENTRAL_ONENET_TEAM"]) b.flags.setCachedFeatureOverride(f, true);
     const onB = b.router.createCaller({ user: { id: 1, role: "frontoffice", name: "Ana", isActive: 1, accessOverrides: {} }, req: { headers: {} }, res: {} } as any);
     expect(await b.calls.streamCallsFor(db, ["510"])).toEqual([]); // a B acabou de ler: nada a tocar
     await applyNotices(db, [notice(Date.now() - 5_000, "IncomingCall", { session: "t", remote: ` ${OUT}` })]); // chega à A

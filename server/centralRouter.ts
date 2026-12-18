@@ -86,9 +86,11 @@ async function liveAccess(user: { id: number; role: string }, action: "view" | "
   const seesAll = requireAccess(user, "central", action, { allowOwn: true }) === "national";
   const calls = await import("./centralOneNetCalls");
   if (!(await calls.centralCallsEnabled())) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "O registo de chamadas da central está desligado." });
+  // "Mostrar as chamadas à equipa" desligado: só o super admin; os outros recebem vazio, sem ler a BD
+  if (!(await calls.centralCallsVisibleTo(user))) return { calls, hidden: true as const, db: null, seesAll: false, targets: [] as string[] };
   const db = await dbOrThrow();
   const targets: Targets = seesAll ? null : await calls.numbersOfUser(db, user.id);
-  return { calls, db, seesAll, targets };
+  return { calls, hidden: false as const, db, seesAll, targets };
 }
 /** Um erro da BD leva os valores da consulta (telefones) na mensagem: aqui só sai o código. */
 async function readable<T>(work: () => Promise<T>): Promise<T> {
@@ -101,6 +103,30 @@ async function readable<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 const toIso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+/** Fase 3A: só o super admin vê a chave e o telefone dos números nossos. */
+const isSuperAdmin = (user: { role: string }) => user.role === "super_admin";
+
+/** A lista de números (só super admin): conflitos e dados inválidos com a mensagem certa; erros da BD só com o código. */
+async function linesCall<T>(work: (lines: typeof import("./centralLines"), db: Db) => Promise<T>): Promise<T> {
+  const lines = await import("./centralLines");
+  try { return await work(lines, await dbOrThrow()); } catch (e) {
+    if (e instanceof TRPCError) throw e;
+    if (e instanceof lines.CentralLinesConflict) throw new TRPCError({ code: "CONFLICT", message: e.message });
+    if (e instanceof lines.CentralLinesInvalid) throw new TRPCError({ code: "BAD_REQUEST", message: e.message });
+    const { centralErrCode } = await import("./centralOneNetCalls");
+    const code = centralErrCode(e);
+    if (code === "ER_DUP_ENTRY") throw new TRPCError({ code: "CONFLICT", message: "Esse número já está ativo noutra linha. Volta a abrir e refaz." });
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: code === "ER_NO_SUCH_TABLE" || code === "ER_BAD_FIELD_ERROR"
+      ? "As tabelas da lista de números ainda não existem nesta base de dados (migração 0965 por aplicar)." : `A base de dados não respondeu (${code}).` });
+  }
+}
+const log = (userId: number, details: string, entityId?: number) => logActivity({ userId, action: "update", entity: "central_lines", entityId, details: details.slice(0, 500) }).catch(() => null);
+const importOptions = z.object({
+  confirmMoves: z.boolean().default(false), confirmConflicts: z.boolean().default(false), deactivateMissing: z.boolean().default(false),
+  expectedUsers: z.number().int().min(0).max(1000).nullish(),
+});
+const LINE_KIND = z.enum(["pessoa", "mesa", "pda", "portao", "fila", "marca", "outra"]);
+const LINE_DEVICE = z.enum(["fixo", "telemovel", "computador", "empresa"]);
 
 export const centralRouter = router({
   /**
@@ -153,9 +179,12 @@ export const centralRouter = router({
     const { requireAccess } = await import("./_core/access");
     requireAccess(ctx.user, "central", "view", { allowOwn: true });
     const { centralCallsEnabled } = await import("./centralOneNetCalls");
-    if (!(await centralCallsEnabled())) return { calls: false, popup: false };
+    if (!(await centralCallsEnabled())) return { calls: false, popup: false, hidden: false };
+    // "Mostrar as chamadas à equipa" desligado: só o super admin vê; os outros ficam com o histórico e uma frase
+    const { centralCallsVisibleTo } = await import("./centralOneNetCalls");
+    if (!(await centralCallsVisibleTo(ctx.user))) return { calls: false, popup: false, hidden: true };
     const { popupNumbers } = await import("./centralCallStream");
-    return { calls: true, popup: (await popupNumbers(ctx.user).catch(() => [])).length > 0 };
+    return { calls: true, popup: (await popupNumbers(ctx.user).catch(() => [])).length > 0, hidden: false };
   }),
 
   /** As chamadas dos números que a pessoa vê. */
@@ -167,16 +196,27 @@ export const centralRouter = router({
       target: z.string().max(64).nullish(),
     }).prefault({}))
     .query(({ ctx, input }) => readable(async () => {
-      const { calls, db, seesAll, targets } = await liveAccess(ctx.user);
+      const access = await liveAccess(ctx.user);
+      if (access.hidden) return { seesAll: false, truncated: false, hidden: true, numbers: [], calls: [] };
+      const { calls, db, seesAll, targets } = access;
       await calls.sweepBriefly(db);
-      const [{ rows, truncated }, all] = await Promise.all([
-        calls.listCalls(db, targets, { period: input.period, direction: input.direction ?? null, filter: input.filter, target: input.target || null }), calls.listNumbers(db)]);
-      const { callerNames, partyNumber } = await import("./centralCallerNames");
-      const who = await callerNames(db, ctx.user, rows, all);
+      const all = await calls.listNumbers(db);
+      const lines = await import("./centralLines");
+      const book = await lines.loadLineBook(db, all);
+      const superAdmin = isSuperAdmin(ctx.user);
       const numbers = targets === null ? all : all.filter((n) => targets.includes(n.target));
+      // o filtro chega como a lista o mandou (a quem não é super admin, sem o telefone do número)
+      const wanted = input.target ? lines.resolveTargetFilter(book, input.target, numbers.map((n) => n.target), superAdmin) : null;
+      const { rows, truncated } = input.target && !wanted ? { rows: [], truncated: false }
+        : await calls.listCalls(db, targets, { period: input.period, direction: input.direction ?? null, filter: input.filter, target: wanted });
+      const parties = rows.map((c) => ({ ...c, internal: c.internal || lines.isOurRemote(book, c.remoteE164) }));
+      const { callerNames, partyView } = await import("./centralCallerNames");
+      const who = await callerNames(db, ctx.user, parties, book);
+      const view = (t: string) => lines.targetView(book, t, superAdmin);
       return {
-        seesAll, truncated, numbers: numbers.map((n) => ({ target: n.target, name: n.name, people: n.people.map((p) => p.name) })),
-        calls: rows.map((c) => ({ id: c.id, target: c.target, direction: c.direction, state: c.state, startedAt: toIso(c.startedAt)!, talkS: c.talkS, internal: c.internal, who: who(c), ...partyNumber(c) })),
+        seesAll, truncated, hidden: false,
+        numbers: numbers.map((n) => { const v = view(n.target); return { target: v.id, code: v.code, name: v.name, probable: v.probable, people: n.people.map((p) => p.name) }; }),
+        calls: parties.map((c) => ({ id: c.id, target: view(c.target).id, direction: c.direction, state: c.state, startedAt: toIso(c.startedAt)!, talkS: c.talkS, internal: c.internal, who: who(c), ...partyView(c, superAdmin) })),
       };
     })),
 
@@ -187,27 +227,34 @@ export const centralRouter = router({
   missed: protectedProcedure
     .input(z.object({ handled: z.boolean().default(false) }).prefault({}))
     .query(({ ctx, input }) => readable(async () => {
-      const { calls, db, seesAll, targets } = await liveAccess(ctx.user);
+      const access = await liveAccess(ctx.user);
+      if (access.hidden) return { seesAll: false, truncated: false, hidden: true, hasNumbers: false, canMark: false, groups: [] };
+      const { calls, db, seesAll, targets } = access;
       await calls.sweepBriefly(db);
-      const [{ rows, truncated }, all] = await Promise.all([calls.listMissed(db, targets, input.handled), calls.listNumbers(db)]);
+      const all = await calls.listNumbers(db);
+      const lines = await import("./centralLines");
+      const book = await lines.loadLineBook(db, all);
+      const superAdmin = isSuperAdmin(ctx.user);
+      // os números nossos saem no próprio SQL (antes do LIMIT), com a mesma regra da contagem
+      const { rows, truncated } = await calls.listMissed(db, targets, input.handled, Date.now(), (c) => lines.ourRemoteSql(book, c));
       const { callerNames, partyKey, partyNumber } = await import("./centralCallerNames");
       const { withOverrides } = await import("./_core/access");
       const parties = rows.map((r) => ({ ...r, internal: false }));
-      const who = await callerNames(db, ctx.user, parties, all);
+      const who = await callerNames(db, ctx.user, parties, book);
       const groups = new Map<string, typeof parties>();
       for (const r of parties) {
         const key = input.handled ? `${partyKey(r)}|${r.handledAt}|${r.handledById}` : partyKey(r);
         groups.set(key, [...(groups.get(key) ?? []), r]);
       }
-      const label = new Map(all.map((n) => [n.target, n.name]));
+      const view = (t: string) => { const v = lines.targetView(book, t, superAdmin); return { target: v.id, code: v.code, name: v.name, probable: v.probable }; };
       return {
-        seesAll, truncated, hasNumbers: targets === null || targets.length > 0,
+        seesAll, truncated, hidden: false, hasNumbers: targets === null || targets.length > 0,
         canMark: can(withOverrides(ctx.user), "central", "edit"),
         groups: [...groups.entries()].map(([key, list]) => {
           const number = partyNumber(list[0]);
           return {
             key, ...number, who: who(list[0]), ids: list.map((r) => r.id), times: countCalls(list, !number.hidden), lastAt: toIso(list[0].startedAt)!,
-            numbers: [...new Set(list.map((r) => r.target))].map((t) => ({ target: t, name: label.get(t) ?? null })),
+            numbers: [...new Set(list.map((r) => r.target))].map(view),
             handledBy: list[0].handledBy, handledAt: toIso(list[0].handledAt),
             mark: list[0].handledAt !== null && list[0].handledById !== null ? { at: list[0].handledAt, by: list[0].handledById } : null,
           };
@@ -217,16 +264,22 @@ export const centralRouter = router({
 
   /** Quantos números de telefone têm perdidas por tratar: só a contagem do separador, sem nomes. */
   missedCount: protectedProcedure.query(({ ctx }) => readable(async () => {
-    const { calls, db, targets } = await liveAccess(ctx.user);
+    const access = await liveAccess(ctx.user);
+    if (access.hidden) return 0;
+    const { calls, db, targets } = access;
     const { partyKey } = await import("./centralCallerNames");
-    return new Set((await calls.missedPhones(db, targets)).map(partyKey)).size;
+    const lines = await import("./centralLines");
+    const book = await lines.loadLineBook(db);
+    return new Set((await calls.missedPhones(db, targets, Date.now(), (c) => lines.ourRemoteSql(book, c))).map(partyKey)).size;
   })),
 
   /** "Já tratei" e desfazer. Só perdidas de números que a pessoa vê; basta uma de outro número para recusar tudo. Devolve as que mudaram e a marcação, para o "Desfazer": só desfaz a marcação que a pessoa viu (`mark`). */
   missedHandled: protectedProcedure
     .input(z.object({ ids: z.array(z.number().int().positive()).min(1).max(500), handled: z.boolean(), mark: z.object({ at: z.number().int().positive(), by: z.number().int().positive() }).optional() }).refine((x) => x.handled || x.mark, "Falta dizer que marcação se desfaz."))
     .mutation(({ ctx, input }) => readable(async () => {
-      const { calls, db, targets } = await liveAccess(ctx.user, "edit");
+      const access = await liveAccess(ctx.user, "edit");
+      if (access.hidden) throw new TRPCError({ code: "FORBIDDEN", message: "As chamadas da central ainda não estão disponíveis." });
+      const { calls, db, targets } = access;
       const mark = !input.handled && input.mark ? input.mark : { at: Math.floor(Date.now() / 1000) * 1000, by: ctx.user.id };
       const done = await calls.setMissedHandled(db, targets, input.ids, input.handled, mark);
       if (done === "forbidden") throw new TRPCError({ code: "FORBIDDEN", message: "Essa chamada perdida não é de um número teu." });
@@ -244,11 +297,18 @@ export const centralRouter = router({
     const db = await dbOrThrow();
     const live = await liveCallsFor(db, targets);
     if (!live.length) return { on: true, calls: [] };
-    const { callerNames, partyNumber } = await import("./centralCallerNames");
-    const numbers = await listNumbers(db);
-    const who = await callerNames(db, ctx.user, live, numbers);
+    const { callerNames, partyView } = await import("./centralCallerNames");
+    const lines = await import("./centralLines");
+    const book = await lines.loadLineBook(db, await listNumbers(db));
+    const superAdmin = isSuperAdmin(ctx.user);
+    // um número nosso a ligar é interno: sem cliente, sem reserva
+    const parties = live.map((c) => ({ ...c, internal: c.internal || lines.isOurRemote(book, c.remoteE164) }));
+    const who = await callerNames(db, ctx.user, parties, book);
     const now = Date.now();
-    return { on: true, calls: live.map((c) => ({ id: c.id, state: c.state, expiresInMs: c.expiresAt - now, target: c.target, targetName: numbers.find((n) => n.target === c.target)?.name ?? null, external: !!c.remoteE164, who: who(c), ...partyNumber(c) })) };
+    return { on: true, calls: parties.map((c) => {
+      const t = lines.targetView(book, c.target, superAdmin);
+      return { id: c.id, state: c.state, expiresInMs: c.expiresAt - now, target: t.id, targetCode: t.code, targetName: t.name, targetProbable: t.probable, external: !!c.remoteE164 && !c.internal, who: who(c), ...partyView(c, superAdmin) };
+    }) };
   })),
 
   /** A reserva de quem está a ligar, à parte: o aviso não espera pela BD da Multipark. */
@@ -257,8 +317,12 @@ export const centralRouter = router({
     .query(({ ctx, input }) => readable(async () => {
       const { popupNumbers } = await import("./centralCallStream");
       const { liveCallsFor } = await import("./centralOneNetCalls");
-      const call = (await liveCallsFor(await dbOrThrow(), await popupNumbers(ctx.user))).find((c) => c.id === input.id);
-      if (!call?.remoteE164) return { status: "not_ringing" as const };
+      const db = await dbOrThrow();
+      const call = (await liveCallsFor(db, await popupNumbers(ctx.user))).find((c) => c.id === input.id);
+      if (!call?.remoteE164 || call.internal) return { status: "not_ringing" as const };
+      // de um número nosso não se procura reserva (a mesma regra das perdidas)
+      const lines = await import("./centralLines");
+      if (lines.isOurRemote(await lines.loadLineBook(db), call.remoteE164)) return { status: "not_ringing" as const };
       const { bookingOfCaller } = await import("./centralCallerNames");
       return bookingOfCaller(ctx.user, call.remoteE164);
     })),
@@ -304,6 +368,101 @@ export const centralRouter = router({
       await logActivity({ userId: ctx.user.id, action: "update", entity: "central_numbers", entityId: input.userId, details: `Número da central ${input.target}: conta #${input.userId} ${input.on ? "acrescentada" : "tirada"}` }).catch(() => null);
       return { ok: true };
     })),
+
+  // ── Fase 3A: a lista de números da central (linhas), só o super admin ──
+  /** As linhas com os números, as últimas operações (com desfazer) e quantas chaves antigas há. */
+  onenetLines: superOnly.query(() => linesCall(async (lines, db) => {
+    const d = db as any;
+    const [list, operations, oldKeys] = await Promise.all([lines.listLines(d), lines.listOperations(d), lines.countOldKeys(d)]);
+    return { ...list, operations, oldKeys };
+  })),
+  /** As fichas que se podem ligar a uma linha: só id e nome. */
+  onenetLineEmployees: superOnly.query(() => linesCall((lines, db) => lines.linkableEmployees(db as any))),
+  /** Pré-visualização da colagem de uma tabela do portal (não grava nada). */
+  onenetLinesImportPreview: superOnly
+    .input(z.object({ text: z.string().min(1).max(400_000), options: importOptions }))
+    .mutation(({ input }) => linesCall((lines, db) => lines.previewImport(db as any, input.text, input.options))),
+  onenetLinesImportApply: superOnly
+    .input(z.object({ text: z.string().min(1).max(400_000), options: importOptions, stamp: z.string().min(1).max(64) }))
+    .mutation(({ ctx, input }) => linesCall(async (lines, db) => {
+      const r = await lines.applyImport(db as any, ctx.user.id, input.text, input.options, input.stamp);
+      await log(ctx.user.id, `Lista de números da central: importação #${r.id} (${r.counts.newNumbers} novos, ${r.counts.changed} mudados)`, r.id);
+      return r;
+    })),
+  /** Curtos antigos dos computadores (antigo ; novo): pré-visualizar e juntar às linhas dos novos. */
+  onenetOldShortsPreview: superOnly
+    .input(z.object({ text: z.string().min(1).max(50_000) }))
+    .mutation(({ input }) => linesCall((lines, db) => lines.previewOldShorts(db as any, input.text))),
+  onenetOldShortsApply: superOnly
+    .input(z.object({ text: z.string().min(1).max(50_000), stamp: z.string().min(1).max(64) }))
+    .mutation(({ ctx, input }) => linesCall(async (lines, db) => {
+      const r = await lines.applyOldShorts(db as any, ctx.user.id, input.text, input.stamp);
+      await log(ctx.user.id, `Lista de números da central: ${r.added} curtos antigos juntos (operação #${r.id})`, r.id);
+      return r;
+    })),
+  /** Nome, tipo, cidade, quem usa (colaborador / extra / ninguém) e ativa. */
+  onenetLineEdit: superOnly
+    .input(z.object({
+      id: z.number().int().positive(), version: z.number().int().min(0),
+      displayName: z.string().max(80).optional(), kind: LINE_KIND.optional(), city: z.enum(["lisbon", "porto", "faro"]).nullable().optional(),
+      holder: z.enum(["colaborador", "extra", "nenhum"]).optional(), employeeId: z.number().int().positive().nullable().optional(), active: z.boolean().optional(),
+    }))
+    .mutation(({ ctx, input }) => linesCall(async (lines, db) => {
+      const r = await lines.editLine(db as any, ctx.user.id, input);
+      if (r.operationId) await log(ctx.user.id, `Lista de números da central: linha #${input.id} editada (operação #${r.operationId})`, input.id);
+      return r;
+    })),
+  onenetLineNumberEdit: superOnly
+    .input(z.object({ id: z.number().int().positive(), version: z.number().int().min(0), device: LINE_DEVICE.optional(), active: z.boolean().optional(), note: z.string().max(80).nullable().optional() }))
+    .mutation(({ ctx, input }) => linesCall(async (lines, db) => {
+      const r = await lines.editNumber(db as any, ctx.user.id, input);
+      if (r.operationId) await log(ctx.user.id, `Lista de números da central: número #${input.id} editado (operação #${r.operationId})`, input.id);
+      return r;
+    })),
+  onenetLineNumberAdd: superOnly
+    .input(z.object({ lineId: z.number().int().positive(), shortCode: z.string().min(1).max(20), publicNumber: z.string().max(20).nullish(), device: LINE_DEVICE, note: z.string().max(80).nullish() }))
+    .mutation(({ ctx, input }) => linesCall(async (lines, db) => {
+      const r = await lines.addManualNumber(db as any, ctx.user.id, input);
+      await log(ctx.user.id, `Lista de números da central: número acrescentado à mão na linha #${input.lineId} (operação #${r.operationId})`, input.lineId);
+      return r;
+    })),
+  /** Separar números para uma linha nova, ou mudá-los para outra linha. */
+  onenetLineNumbersMove: superOnly
+    .input(z.object({ numbers: z.array(z.object({ id: z.number().int().positive(), version: z.number().int().min(0) })).min(1).max(50), toLineId: z.number().int().positive().nullish(), newLineName: z.string().max(80).nullish() }))
+    .mutation(({ ctx, input }) => linesCall(async (lines, db) => {
+      const r = await lines.moveNumbers(db as any, ctx.user.id, input);
+      await log(ctx.user.id, `Lista de números da central: ${input.numbers.length} número(s) mudados para a linha #${r.lineId} (operação #${r.operationId})`, r.lineId);
+      return r;
+    })),
+  onenetLinesJoin: superOnly
+    .input(z.object({ fromId: z.number().int().positive(), fromVersion: z.number().int().min(0), intoId: z.number().int().positive(), intoVersion: z.number().int().min(0) }))
+    .mutation(({ ctx, input }) => linesCall(async (lines, db) => {
+      const r = await lines.joinLines(db as any, ctx.user.id, input);
+      await log(ctx.user.id, `Lista de números da central: linha #${input.fromId} junta à #${input.intoId} (operação #${r.operationId})`, input.intoId);
+      return r;
+    })),
+  /** "Usar o nome da linha": limpa os nomes antigos por número desta linha (com desfazer). */
+  onenetLineUseName: superOnly
+    .input(z.object({ lineId: z.number().int().positive() }))
+    .mutation(({ ctx, input }) => linesCall(async (lines, db) => {
+      const r = await lines.useLineName(db as any, ctx.user.id, input.lineId);
+      if (r.operationId) await log(ctx.user.id, `Lista de números da central: ${r.cleared} nome(s) antigo(s) por número limpos na linha #${input.lineId} (operação #${r.operationId})`, input.lineId);
+      return r;
+    })),
+  /** Desfazer uma importação, correção ou edição: por id e por tipo. */
+  onenetLinesUndo: superOnly
+    .input(z.object({ id: z.number().int().positive(), kind: z.enum(["importacao", "correcao", "edicao"]) }))
+    .mutation(({ ctx, input }) => linesCall(async (lines, db) => {
+      const r = await lines.undoOperation(db as any, ctx.user.id, input.id, input.kind);
+      await log(ctx.user.id, `Lista de números da central: operação #${input.id} desfeita (${r.undone} mudanças)`, input.id);
+      return r;
+    })),
+  /** "Corrigir chaves antigas" ("+" e 8 algarismos), com cópia para desfazer. */
+  onenetOldKeysFix: superOnly.mutation(({ ctx }) => linesCall(async (lines, db) => {
+    const r = await lines.fixOldKeys(db as any, ctx.user.id);
+    await log(ctx.user.id, `Central: chaves antigas corrigidas (operação #${r.id}: ${r.fixed.calls} chamadas, ${r.fixed.numbers} números, ${r.fixed.people} pessoas; ${r.kept.length} ficaram)`, r.id);
+    return r;
+  })),
 
   // ── "Integração CRM" do portal One Net: o recetor ──
   /** Estado do recetor, acesso (nunca a palavra-passe) e os últimos 50 pedidos. */

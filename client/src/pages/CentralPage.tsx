@@ -1,7 +1,9 @@
 /**
  * Comunicação → Central. Com o registo de chamadas desligado (interruptor
  * CENTRAL_ONENET_CALLS) é só o histórico da consola; ligado, passa a ter três
- * separadores: as chamadas novas, as perdidas e esse histórico.
+ * separadores: as chamadas novas, as perdidas e esse histórico. Com
+ * "mostrar as chamadas à equipa" (CENTRAL_ONENET_TEAM) desligado, só o super
+ * admin vê os três; os outros ficam com o histórico e uma frase.
  *
  * Histórico (lote 45): as chamadas que a consola de cada pessoa
  * registou (Jorge, 7 out 2026: "cada um vê as SUAS chamadas, nós vemos
@@ -18,7 +20,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMultisPage } from "@/components/assistant/useMultisPage";
 import { QueryErrorNote } from "@/components/QueryErrorNote";
-import { CentralCallsTab, CentralMissedTab, useMissedCount } from "@/components/central/CentralLiveCalls";
+import { CENTRAL_HIDDEN_NOTE, CentralCallsTab, CentralMissedTab, useMissedCount } from "@/components/central/CentralLiveCalls";
 import { usePersistedState } from "@/hooks/usePersistedState";
 import { fmtPTDateTime } from "@/lib/lisbonTime";
 import { fmtPhone } from "@/components/crm/crmUi";
@@ -32,7 +34,7 @@ const PERIODS = [{ value: null, label: "Tudo" }, ...CENTRAL_CALL_MONTHS];
 export default function CentralPage() {
   const setup = trpc.central.setup.useQuery(undefined, { staleTime: 5 * 60_000, refetchOnMount: "always", retry: false });
   if (setup.isLoading) return <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />;
-  return setup.data?.calls ? <LiveCentral /> : <ConsoleHistory />;
+  return setup.data?.calls ? <LiveCentral /> : <ConsoleHistory hiddenLive={!!setup.data?.hidden} />;
 }
 
 function LiveCentral() {
@@ -56,7 +58,7 @@ function LiveCentral() {
   );
 }
 
-function ConsoleHistory({ live = false }: { live?: boolean }) {
+function ConsoleHistory({ live = false, hiddenLive = false }: { live?: boolean; hiddenLive?: boolean }) {
   const [month, setMonth] = useState<string | null>(null);
   const [direction, setDirection] = useState<"all" | "in" | "out">("all");
   const [person, setPerson] = useState<string>("all");
@@ -99,7 +101,7 @@ function ConsoleHistory({ live = false }: { live?: boolean }) {
       {q.isLoading && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
 
       <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-        Só histórico: a consola da Vodafone registou chamadas até {CENTRAL_CALLS_UNTIL_LABEL}. {live ? "As novas estão no separador Chamadas." : "As chamadas novas ainda não aparecem aqui."}
+        Só histórico: a consola da Vodafone registou chamadas até {CENTRAL_CALLS_UNTIL_LABEL}. {live ? "As novas estão no separador Chamadas." : hiddenLive ? CENTRAL_HIDDEN_NOTE : "As chamadas novas ainda não aparecem aqui."}
       </p>
 
       {d && (

@@ -19,7 +19,7 @@ import { connectionError, errCode as centralErrCode, within } from "./centralOne
 import { ensureFeatureFlagOverrides, isFeatureEnabled } from "./_core/featureFlags";
 import { automationFlagDefault } from "../shared/appSettings";
 import {
-  CENTRAL_CALLS_FLAG, CENTRAL_MISSED_DAYS, CENTRAL_POPUP_ANSWERED_S, CENTRAL_POPUP_FLAG, CENTRAL_POPUP_RING_S,
+  CENTRAL_CALLS_FLAG, CENTRAL_TEAM_FLAG, CENTRAL_MISSED_DAYS, CENTRAL_POPUP_ANSWERED_S, CENTRAL_POPUP_FLAG, CENTRAL_POPUP_RING_S,
   centralCallState, centralTalkSeconds, foldPatches, patchOfNotice, type CentralCallPatch, type CentralCallState, type CentralDirection,
 } from "../shared/centralPhoneCalls";
 import { lisbonDayOf, addDays, lisbonMidnightUtcMs } from "../shared/lisbonDay";
@@ -57,6 +57,15 @@ const flag = (name: string) => isFeatureEnabled(name, { defaultEnabled: automati
 export async function centralCallsEnabled(): Promise<boolean> {
   await ensureFeatureFlagOverrides();
   return flag(CENTRAL_CALLS_FLAG);
+}
+/**
+ * Quem não é super admin só vê as chamadas novas (lista, perdidas, contagem e
+ * aviso no ecrã) com o interruptor "mostrar as chamadas à equipa" ligado.
+ */
+export async function centralCallsVisibleTo(user: { role: string }): Promise<boolean> {
+  if (user.role === "super_admin") return true;
+  await ensureFeatureFlagOverrides();
+  return flag(CENTRAL_TEAM_FLAG);
 }
 /** O aviso no ecrã só funciona com o registo ligado. */
 export async function centralPopupEnabled(): Promise<boolean> {
@@ -324,17 +333,24 @@ export async function listCalls(db: Db, targets: Targets, f: { period: CallPerio
 }
 
 export interface MissedRow { id: number; sessionId: string; target: string; remoteRaw: string | null; remoteE164: string | null; startedAt: number; stoppedAt: number; handledAt: number | null; handledById: number | null; handledBy: string | null }
+/**
+ * "Quem ligou é um número nosso" (fase 3A): o predicado vem de
+ * server/centralLines.ts → ourRemoteSql, a mesma regra em todas as leituras.
+ * Sem lista de números, nunca. Entra no WHERE (antes do LIMIT).
+ */
+export type OurRemote = (column: SQL) => SQL;
+const NOT_OURS: OurRemote = () => sql`1 = 0`;
 /** As perdidas de fora nos últimos CENTRAL_MISSED_DAYS dias: por tratar, ou as já marcadas como tratadas. */
-function missedWhere(targets: Targets, handled: boolean, now: number): SQL {
+function missedWhere(targets: Targets, handled: boolean, now: number, ours: OurRemote): SQL {
   const since = utc(now - CENTRAL_MISSED_DAYS * 86_400_000);
-  return sql`${targetSql(targets)} AND c.startedAt >= ${since} AND ${MISSED} AND c.internal = 0
+  return sql`${targetSql(targets)} AND c.startedAt >= ${since} AND ${MISSED} AND c.internal = 0 AND NOT ${ours(sql`c.remoteE164`)}
         AND ${handled ? sql`c.handledAt IS NOT NULL` : sql`c.handledAt IS NULL AND NOT ${ELSEWHERE} AND NOT ${returned(since)}`}`;
 }
-export async function listMissed(db: Db, targets: Targets, handled: boolean, now = Date.now()): Promise<{ rows: MissedRow[]; truncated: boolean }> {
+export async function listMissed(db: Db, targets: Targets, handled: boolean, now = Date.now(), ours: OurRemote = NOT_OURS): Promise<{ rows: MissedRow[]; truncated: boolean }> {
   if (targets?.length === 0) return { rows: [], truncated: false };
   const rows = rowsOf(await db.execute(sql`SELECT /*+ MAX_EXECUTION_TIME(8000) */ c.id, c.sessionId, c.target, c.remoteRaw, c.remoteE164, c.startedAt, ${STOPPED} AS stoppedAt, c.handledAt, c.handledByUserId, u.name AS handledBy
       FROM central_onenet_calls c LEFT JOIN users u ON u.id = c.handledByUserId
-      WHERE ${missedWhere(targets, handled, now)}
+      WHERE ${missedWhere(targets, handled, now, ours)}
       ORDER BY ${handled ? sql`c.handledAt DESC, ` : sql``}c.startedAt DESC, c.id DESC LIMIT ${sql.raw(String(MISSED_LIMIT + 1))}`));
   return {
     rows: rows.slice(0, MISSED_LIMIT).map((r) => {
@@ -346,10 +362,10 @@ export async function listMissed(db: Db, targets: Targets, handled: boolean, now
   };
 }
 /** Os números de telefone com perdidas por tratar, sem mais nada (a contagem do separador). */
-export async function missedPhones(db: Db, targets: Targets, now = Date.now()): Promise<Array<{ remoteRaw: string | null; remoteE164: string | null }>> {
+export async function missedPhones(db: Db, targets: Targets, now = Date.now(), ours: OurRemote = NOT_OURS): Promise<Array<{ remoteRaw: string | null; remoteE164: string | null }>> {
   if (targets?.length === 0) return [];
   return rowsOf(await db.execute(sql`SELECT /*+ MAX_EXECUTION_TIME(8000) */ DISTINCT c.remoteE164, CASE WHEN c.remoteE164 IS NULL THEN c.remoteRaw END AS remoteRaw
-      FROM central_onenet_calls c WHERE ${missedWhere(targets, false, now)} LIMIT 2000`)).map((r) => ({ remoteRaw: r.remoteRaw == null ? null : String(r.remoteRaw), remoteE164: r.remoteE164 ? String(r.remoteE164) : null }));
+      FROM central_onenet_calls c WHERE ${missedWhere(targets, false, now, ours)} LIMIT 2000`)).map((r) => ({ remoteRaw: r.remoteRaw == null ? null : String(r.remoteRaw), remoteE164: r.remoteE164 ? String(r.remoteE164) : null }));
 }
 
 /** Uma marcação de "Já tratei": quando (ms, ao segundo: `handledAt` é DATETIME) e de quem. */

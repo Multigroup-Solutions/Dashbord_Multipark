@@ -214,6 +214,8 @@ export const SCHEMA_MIGRATIONS: ReadonlyArray<readonly [string, () => Promise<Sc
   ["0955", () => import("./migration_0955").then((m) => step(m.MIGRATION_0955_STATEMENTS, m.IDEMPOTENT_ERROR_CODES_0955))],
   // Central Vodafone, fase 2: chamadas lidas desses avisos, números da central e quem os atende.
   ["0960", () => import("./migration_0960").then((m) => step(m.MIGRATION_0960_STATEMENTS, m.IDEMPOTENT_ERROR_CODES_0960))],
+  // Central Vodafone, fase 3A: lista de números da central (linhas, números, importações com desfazer).
+  ["0965", () => import("./migration_0965").then((m) => step(m.MIGRATION_0965_STATEMENTS, m.IDEMPOTENT_ERROR_CODES_0965))],
 ];
 
 export const SCHEMA_MIGRATION_IDS: readonly string[] = SCHEMA_MIGRATIONS.map(([id]) => id);

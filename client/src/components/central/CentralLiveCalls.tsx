@@ -19,6 +19,7 @@ import { fmtPhone } from "@/components/crm/crmUi";
 import { usePersistedState } from "@/hooks/usePersistedState";
 import { fmtPTDateTime } from "@/lib/lisbonTime";
 import { telHref } from "@shared/phone";
+import { centralNumberText } from "./centralNumberText";
 import { CENTRAL_MISSED_DAYS, CENTRAL_STATE_LABELS, formatTalk, type CentralCallState } from "@shared/centralPhoneCalls";
 
 type Call = inferRouterOutputs<AppRouter>["central"]["calls"]["calls"][number];
@@ -43,10 +44,13 @@ function WhoName({ who, hidden }: { who: Who; hidden: boolean }) {
   return (
     <>
       {who.href ? <Link href={who.href} className="text-primary hover:underline">{who.name}</Link> : who.name}
+      {who.probable && <span className="ml-1 text-[11px] text-muted-foreground">(provável)</span>}
+      {who.code && <span className="ml-1.5 font-mono text-[11px] text-muted-foreground">{who.code}</span>}
       <span className="ml-1.5 text-[11px] text-muted-foreground">{who.kind}</span>
     </>
   );
 }
+
 function PhoneLink({ phone, hidden }: { phone: string | null; hidden: boolean }) {
   if (hidden || !phone) return <>—</>;
   return telHref(phone) ? <a href={telHref(phone)} className="whitespace-nowrap hover:underline">{fmtPhone(phone)}</a> : <>{phone}</>;
@@ -59,6 +63,8 @@ const FILTERS = [
 ] as const;
 
 const NO_NUMBER = "Ainda não estás em nenhum número da central. Quem trata disso é o super admin, em Integrações → Central Vodafone.";
+/** "Mostrar as chamadas à equipa" desligado: só o super admin as vê. */
+export const CENTRAL_HIDDEN_NOTE = "As chamadas novas da central ainda não estão disponíveis para a equipa.";
 
 export function CentralCallsTab() {
   const [period, setPeriod] = usePersistedState<(typeof PERIODS)[number]["value"]>("central.period", "7d");
@@ -85,7 +91,7 @@ export function CentralCallsTab() {
             <SelectTrigger className="h-8 w-[200px]" aria-label="Número da central"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">Todos os números</SelectItem>
-              {d.numbers.map((n) => <SelectItem key={n.target} value={n.target}>{n.name ? `${n.name} (${fmtPhone(n.target)})` : fmtPhone(n.target)}</SelectItem>)}
+              {d.numbers.map((n) => <SelectItem key={n.target} value={n.target}>{centralNumberText(n)}</SelectItem>)}
             </SelectContent>
           </Select>
         )}
@@ -95,7 +101,7 @@ export function CentralCallsTab() {
       {q.isLoading && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
 
       {d && d.calls.length === 0 && !q.isError && (
-        <p className="text-sm text-muted-foreground">{!d.seesAll && d.numbers.length === 0 ? NO_NUMBER : "Sem chamadas com estes filtros."}</p>
+        <p className="text-sm text-muted-foreground">{d.hidden ? CENTRAL_HIDDEN_NOTE : !d.seesAll && d.numbers.length === 0 ? NO_NUMBER : "Sem chamadas com estes filtros."}</p>
       )}
       {d && d.calls.length > 0 && (
         <>
@@ -139,10 +145,10 @@ export function CentralCallsTab() {
   );
 }
 
-function NumberLabel({ target, number }: { target: string; number?: { name: string | null; people: string[] } }) {
+function NumberLabel({ target, number }: { target: string; number?: { code: string | null; name: string | null; probable: boolean; people: string[] } }) {
   return (
     <>
-      {number?.name ? `${number.name} (${fmtPhone(target)})` : fmtPhone(target)}
+      {centralNumberText(number ? { ...number, target } : { target, name: null })}
       {!!number?.people.length && <span className="block text-[11px] text-muted-foreground">{number.people.join(", ")}</span>}
     </>
   );
@@ -181,7 +187,7 @@ export function CentralMissedTab() {
       {q.isError && <QueryErrorNote error={q.error} what="as perdidas" onRetry={() => q.refetch()} retrying={q.isFetching} />}
       {q.isLoading && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
       {d && d.groups.length === 0 && !q.isError && (
-        <p className="text-sm text-muted-foreground">{!d.hasNumbers ? NO_NUMBER : handled ? "Nenhuma marcada como tratada." : "Nenhuma perdida por tratar."}</p>
+        <p className="text-sm text-muted-foreground">{d.hidden ? CENTRAL_HIDDEN_NOTE : !d.hasNumbers ? NO_NUMBER : handled ? "Nenhuma marcada como tratada." : "Nenhuma perdida por tratar."}</p>
       )}
       <div className="space-y-2">
         {d?.groups.map((g) => (
@@ -190,7 +196,7 @@ export function CentralMissedTab() {
               <div className="break-words font-medium"><WhoName who={g.who} hidden={g.hidden} /></div>
               {!g.hidden && <div className="text-muted-foreground"><PhoneLink phone={g.phone} hidden={g.hidden} /></div>}
               <div className="text-xs text-muted-foreground">
-                {g.times === 1 ? "1 vez" : `${g.times} vezes`} · a última {fmtPTDateTime(g.lastAt)} · para {g.numbers.map((n) => (n.name ? `${n.name} (${fmtPhone(n.target)})` : fmtPhone(n.target))).join(", ")}
+                {g.times === 1 ? "1 vez" : `${g.times} vezes`} · a última {fmtPTDateTime(g.lastAt)} · para {g.numbers.map(centralNumberText).join(", ")}
               </div>
               {g.hidden && <div className="text-xs text-muted-foreground">{handled ? "" : "Sem número não dá para ligar de volta, nem para saber se são a mesma pessoa. Só saem daqui com \"Já tratei\"."}</div>}
               {handled && g.handledAt && <div className="text-xs text-muted-foreground">Tratada{g.handledBy ? ` por ${g.handledBy}` : ""}, {fmtPTDateTime(g.handledAt)}</div>}

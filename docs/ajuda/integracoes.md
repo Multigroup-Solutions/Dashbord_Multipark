@@ -4,7 +4,7 @@ grupo: Sistema
 pagina: integracoes
 titulo: Integrações (estado das ligações externas)
 rotas: /integracoes
-palavras: integração crm, portal one net, gestão de chamadas, eventos de todas as chamadas, teste de ligação, central vodafone, tocar no dashboard, quem está a ligar, +351, click to call, one net, attendant console, consola, sugar crm, telefonemas, chamadas da central, windsor, aviso ao desligar, integração desligada, integrações, integracoes, ligações, testar ligação, estado desconhecido, sem problemas conhecidos, reautorização, religar, chave de cifra, google business, google ads, meta, whatsapp, gmail, zello, ia, gemini, drive, armazenamento, s3, base de dados, bd multipark, quem pode testar, limite de testes
+palavras: lista de números da central, linhas, importar do portal, números de utilizadores, números da empresa, computador da central, curtos antigos, corrigir chaves antigas, desfazer importação, integração crm, portal one net, gestão de chamadas, eventos de todas as chamadas, teste de ligação, central vodafone, tocar no dashboard, quem está a ligar, +351, click to call, one net, attendant console, consola, sugar crm, telefonemas, chamadas da central, windsor, aviso ao desligar, integração desligada, integrações, integracoes, ligações, testar ligação, estado desconhecido, sem problemas conhecidos, reautorização, religar, chave de cifra, google business, google ads, meta, whatsapp, gmail, zello, ia, gemini, drive, armazenamento, s3, base de dados, bd multipark, quem pode testar, limite de testes
 ---
 # Integrações
 
@@ -66,9 +66,10 @@ No cartão vês:
 
 ### Registo de chamadas, perdidas e aviso no ecrã
 
-Dois interruptores em Definições → Automações, os dois **desligados por omissão**. Precisam dos eventos do portal (acima) a chegar.
+Três interruptores em Definições → Automações, todos **desligados por omissão**. Precisam dos eventos do portal (acima) a chegar.
 - **Central Vodafone: registo de chamadas e perdidas**: faz dos avisos uma lista de chamadas e uma de perdidas, em Comunicação → Central. Ao ligar, lê também os avisos que já estavam guardados.
 - **Central Vodafone: aviso no ecrã quando toca**: mostra quem está a ligar, sem som. Só funciona com o primeiro ligado.
+- **Central Vodafone: mostrar as chamadas à equipa**: desligado, só o super admin vê as chamadas novas, as perdidas, a contagem e o aviso no ecrã; os outros (também o admin) veem só o histórico da consola, com uma frase. Liga-o quando a equipa estiver avisada. Não muda o que se recebe nem o que se guarda.
 
 **Números da central e quem os atende** (no mesmo cartão):
 - Os números aparecem sozinhos quando chega o primeiro aviso de cada um, com o registo ligado.
@@ -77,3 +78,31 @@ Dois interruptores em Definições → Automações, os dois **desligados por om
 - Se o mesmo telefone aparecer com outro número (ex.: 510 e 1510), são duas linhas: põe as pessoas em cada uma.
 
 **O que não faz**: estas chamadas não contam no Desempenho nem nos tempos de entrega. Um tipo de aviso que a dashboard não conheça fica guardado e não muda nada na chamada. Se a dashboard não conseguir tratar um aviso, tenta outra vez mais tarde, com o aviso seguinte ou quando alguém abrir a página Central.
+
+### Lista de números da central (linhas)
+
+No mesmo cartão, só o super admin. Dá **nome e dono** aos números da empresa. Uma **linha** é uma pessoa, mesa, PDA, portão, fila ou marca, e junta os números dela: o fixo, o telemóvel e o computador ("Cliente PC"). O nome da linha aparece em Comunicação → Central (chamadas, perdidas e aviso no ecrã), e quem liga de um destes números conta como **interno**: não entra nas perdidas nem se procura reserva.
+
+**Importar do portal**
+1. No portal One Net, copia a tabela **Números de utilizadores** (ou **Números da empresa**) com a linha dos títulos. Uma tabela de cada vez.
+2. Cola e carrega em **Pré-visualizar**. Nada muda ainda. Vês quantas linhas e números são novos, os que mudam de linha, os conflitos, os que deixaram de vir, avisos e erros com o número da linha colada.
+3. Carrega em **Aplicar**. Se alguém mudou a lista entretanto, recusa: faz a pré-visualização outra vez.
+
+Regras da importação:
+- Os números com o **mesmo nome** no portal ficam na mesma linha; os nomes genéricos ("Não atribuído", só algarismos) dão uma linha por número, com o nome "Linha sem nome". Os telefones que vêm no nome não ficam no nome da linha.
+- O **nome, o tipo e a cidade escritos à mão** nunca são trocados; **quem usa** a linha também não.
+- Um número que já existe fica na linha onde está. Só muda com a caixa **Aceitar números que mudam de linha**, e nunca se foi separado ou mudado à mão.
+- **Conflitos** (o mesmo número já escrito à mão, ou a mesma chave noutra linha): ficam como estão, salvo com **Aceitar os conflitos**. Nunca fica o mesmo número em duas linhas.
+- **Deixaram de vir**: só ficam inativos com **Desativar os que deixaram de vir**, e nunca os escritos à mão. Se fossem mais de 20 % dos números dessa tabela, não deixa aplicar. A pré-visualização diz quantas perdidas dos últimos 30 dias voltam a contar.
+- **Utilizadores no portal**: escreve quantos o portal diz ter, para confirmar que os agrupamentos batem certo.
+- Um curto de 9 algarismos diferente do número público fica marcado **curto ambíguo**: parece um telemóvel de fora, por isso dá nome à linha mas nunca torna interno quem liga dele.
+
+**Editar à mão**: o nome, o tipo, a cidade e **quem usa** (um **colaborador**, com a ficha ativa; um **extra**, que precisa de um nome escrito à mão; ou ninguém). Ligar a um colaborador é só para mostrar o nome dele: **não dá acesso** a chamadas nem ao aviso no ecrã (isso continua em "Números da central e quem os atende"). Se a ficha ficar inativa, volta o nome da linha. Também podes ativar e desativar linhas e números, mudar o aparelho, **separar** números para uma linha nova, **mudar** números de linha, **juntar** duas linhas (recusa se tiverem colaboradores diferentes) e acrescentar um curto à mão. **Usar o nome da linha** limpa os nomes antigos dados a esses números, para passar a valer o da linha.
+
+**Curtos antigos**: os computadores tinham curtos de 8 algarismos até 17 de dezembro de 2026. Cola "antigo;novo", um por linha: o antigo junta-se à linha do novo, para as chamadas antigas também terem nome.
+
+**Corrigir chaves antigas**: até à fase 3A, um curto de 8 algarismos sem espaço era lido como um telefone de fora. Se houver registos assim, o cartão diz quantos e o botão passa-os para a leitura nova (quem ligou de um computador passa a interno). Quando já existe o mesmo registo com a chave nova, o antigo fica como está e vem na lista.
+
+**Desfazer**: cada importação, correção e edição fica em **Últimas operações**. **Desfazer** repõe como estava e desativa o que foi criado (nada se apaga). Se alguma coisa mudou depois (outra edição, uma junção de fichas do RH), recusa e diz o quê.
+
+**O que a equipa vê**: quem não é super admin vê o curto e o nome dos números da empresa, nunca o telefone completo deles, nem o nome do portal ou a ficha ligada.
