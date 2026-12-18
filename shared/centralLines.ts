@@ -445,7 +445,7 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
   groups.forEach((g) => {
     if (g.rows.length > 3 && !g.generic) plan.warnings.push(`"${cleanDisplayName(g.name)}" tem ${g.rows.length} números com o mesmo nome: confirma que é uma só linha.`);
     // nomes do portal juntos só pela forma: um aviso por grupo, com cada nome uma vez
-    if (g.names.length > 1) plan.warnings.push(`Juntei ${quotedList(g.names)} (só diferem em maiúsculas, acentos ou telefone): confirma que é a mesma linha.`);
+    if (g.names.length > 1) plan.warnings.push(`Juntei ${quotedList(g.names)} (escritos de forma diferente: maiúsculas, acentos, sinais ou telefone): confirma que é a mesma linha.`);
   });
   // 3. Para onde vai cada número (um que já existe só muda de linha com a confirmação; mudado à mão, nunca)
   for (const r of rs) {

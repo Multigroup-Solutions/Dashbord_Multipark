@@ -544,15 +544,15 @@ describe("importar do portal", () => {
     const p = planImport([], [], "empresa", forms.rows, NO);
     expect(p.counts.groups).toBe(2);
     expect(juntei(p.warnings)).toEqual([
-      "Juntei «RESERVAS - 210000001», «Reservas - 210000002» e «Réservas» (só diferem em maiúsculas, acentos ou telefone): confirma que é a mesma linha.",
-      "Juntei «ENTREGAS» e «Entregas» (só diferem em maiúsculas, acentos ou telefone): confirma que é a mesma linha.",
+      "Juntei «RESERVAS - 210000001», «Reservas - 210000002» e «Réservas» (escritos de forma diferente: maiúsculas, acentos, sinais ou telefone): confirma que é a mesma linha.",
+      "Juntei «ENTREGAS» e «Entregas» (escritos de forma diferente: maiúsculas, acentos, sinais ou telefone): confirma que é a mesma linha.",
     ]);
     // o mesmo nome escrito igual não avisa; os genéricos não se juntam, por isso também não
     const equal = company(["351210000501;1501;RESERVAS", "351210000502;1502;RESERVAS", "351210000503;1503;Não atribuído", "351210000504;1504;NAO ATRIBUIDO"]);
     expect(juntei(planImport([], [], "empresa", equal.rows, NO).warnings)).toEqual([]);
     // e chega à pré-visualização
     const text = "Número;Número curto;Nome de utilizador\n351210000101;1101;ANA\n351210000111;1111;Ana - 910000201";
-    expect(juntei((await sa().onenetLinesImportPreview({ text, options: NO })).plan!.warnings)).toEqual(["Juntei «ANA» e «Ana - 910000201» (só diferem em maiúsculas, acentos ou telefone): confirma que é a mesma linha."]);
+    expect(juntei((await sa().onenetLinesImportPreview({ text, options: NO })).plan!.warnings)).toEqual(["Juntei «ANA» e «Ana - 910000201» (escritos de forma diferente: maiúsculas, acentos, sinais ou telefone): confirma que é a mesma linha."]);
   });
   it("B22: um número posto à mão na linha de um colaborador avisa quando o portal lhe dá outro nome; com o mesmo nome fica o aviso de sempre", async () => {
     await importUsers("Número;Número curto;Nome de utilizador\n351210000101;1101;ANA\n351210000102;1102;BRUNO");
