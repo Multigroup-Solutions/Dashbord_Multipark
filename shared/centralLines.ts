@@ -202,9 +202,10 @@ export function parsePortalTable(text: string): ParsedPortalTable {
   return { section, rows, errors };
 }
 
-export interface PortalGroup { name: string; generic: boolean; rows: ParsedPortalRow[] }
+/** `names`: os nomes do portal do grupo tal como vieram (sem repetidos, pela ordem da colagem). */
+export interface PortalGroup { name: string; generic: boolean; rows: ParsedPortalRow[]; names: string[] }
 /**
- * Junta numa linha os números com o nome do portal EXATAMENTE igual e não
+ * Junta numa linha os números com o mesmo nome do portal (`portalNameKey`) e não
  * genérico; os genéricos dão uma linha por número. Pela ordem da colagem. PURA.
  */
 export function groupPortalRows(rows: readonly ParsedPortalRow[]): PortalGroup[] {
@@ -214,8 +215,12 @@ export function groupPortalRows(rows: readonly ParsedPortalRow[]): PortalGroup[]
     const generic = isGenericPortalName(r.name);
     const name = r.name.trim();
     const g = generic ? null : byName.get(portalNameKey(name));
-    if (g) { g.rows.push(r); continue; }
-    const fresh: PortalGroup = { name, generic, rows: [r] };
+    if (g) {
+      g.rows.push(r);
+      if (!g.names.includes(name)) g.names.push(name);
+      continue;
+    }
+    const fresh: PortalGroup = { name, generic, rows: [r], names: [name] };
     out.push(fresh);
     if (!generic) byName.set(portalNameKey(name), fresh);
   }
@@ -292,6 +297,11 @@ const N = <T>(v: T | undefined | null) => (v === undefined ? null : v);
 /** O nome da linha vindo do portal: um nome genérico ("Não atribuído", só algarismos…) não é nome. */
 const shownName = (g: PortalGroup) => (g.generic ? LINE_NO_NAME : cleanDisplayName(g.name));
 const keysOf = (x: { shortKey: string; publicKey: string | null }): string[] => [...new Set([x.shortKey, x.publicKey].filter((k): k is string => !!k))];
+/** «A» e «B»; «A», «B» e «C». */
+const quotedList = (xs: readonly string[]) => {
+  const q = xs.map((x) => `«${x}»`);
+  return q.length > 1 ? `${q.slice(0, -1).join(", ")} e ${q[q.length - 1]}` : q.join("");
+};
 
 /**
  * O que uma colagem muda na lista. PURA.
@@ -434,6 +444,8 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
   }
   groups.forEach((g) => {
     if (g.rows.length > 3 && !g.generic) plan.warnings.push(`"${cleanDisplayName(g.name)}" tem ${g.rows.length} números com o mesmo nome: confirma que é uma só linha.`);
+    // nomes do portal juntos só pela forma: um aviso por grupo, com cada nome uma vez
+    if (g.names.length > 1) plan.warnings.push(`Juntei ${quotedList(g.names)} (escritos de forma diferente: maiúsculas, acentos, sinais ou telefone): confirma que é a mesma linha.`);
   });
   // 3. Para onde vai cada número (um que já existe só muda de linha com a confirmação; mudado à mão, nunca)
   for (const r of rs) {
@@ -528,7 +540,13 @@ export function planImport(lines: readonly LineState[], numbers: readonly Number
     const to = typeof t === "number" ? `#${t}` : cleanDisplayName(groups[r.g].name);
     if (r.dest !== e.lineId) plan.moves.push({ numberId: e.id, shortCode: e.shortCode, fromLineId: e.lineId, to, applied: true });
     else if (!e.lineManual && e.lineId !== t) plan.moves.push({ numberId: e.id, shortCode: e.shortCode, fromLineId: e.lineId, to, applied: false });
-    else if (e.lineManual && e.lineId !== t) plan.warnings.push(`O ${e.shortCode} foi mudado de linha à mão: fica onde está.`);
+    else if (e.lineManual && e.lineId !== t) {
+      // posto à mão na linha de um colaborador a quem o portal dá agora outro nome: fica, mas pode já não ser dele
+      const l = lineById.get(e.lineId);
+      if (l && hasEmployee(l) && l.oneNetName != null && !samePortalName(l.oneNetName, row.name)) {
+        plan.warnings.push(`O ${e.shortCode} foi posto à mão na linha #${l.id}, de um colaborador, e o portal chama-lhe agora «${row.name.trim()}»: confirma se ainda é dele.`);
+      } else plan.warnings.push(`O ${e.shortCode} foi mudado de linha à mão: fica onde está.`);
+    }
     if (r.kind === "renumber") plan.renumbers.push({ numberId: e.id, lineId: e.lineId, from: e.shortCode, to: row.shortCode });
     if (Object.keys(set).length) { Object.assign(updateOf(e).set, set); plan.counts.changed += 1; } else plan.counts.same += 1;
   }
