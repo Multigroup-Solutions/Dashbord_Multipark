@@ -15,6 +15,7 @@ import type { AppRouter } from "../../../../server/routers";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { fmtPhone } from "@/components/crm/crmUi";
+import { centralNumberText } from "./centralNumberText";
 import { fmtPTDateTime } from "@/lib/lisbonTime";
 import { listenToCentralCalls } from "@/lib/centralCallStream";
 import { centralRingPollMs } from "@shared/centralPhoneCalls";
@@ -90,14 +91,14 @@ function CallCard({ call: c, onClose }: { call: Ringing; onClose: () => void }) 
   const booking = q.data?.status === "ok" ? q.data.booking : null;
   const note = q.isError || q.data?.status === "failed" ? "Não deu para ver a reserva."
     : q.data?.status === "ok" && !booking ? `Sem reserva atual nem próxima${q.data.allCities ? "" : " nas tuas cidades"}.` : null;
-  const number = c.targetName ? `${c.targetName} (${fmtPhone(c.target)})` : fmtPhone(c.target);
+  const number = centralNumberText({ target: c.target, code: c.targetCode, name: c.targetName, probable: c.targetProbable });
   return (
     <div role="status" aria-label={`Chamada de ${c.who?.name ?? (c.hidden ? "número oculto" : c.phone)}`} className="rounded-xl border bg-card shadow-2xl p-3 animate-in slide-in-from-top-2">
       <div className="flex items-start gap-3">
         <div className={`h-10 w-10 rounded-full text-white flex items-center justify-center shrink-0 ${c.state === "ringing" ? "bg-sky-600 animate-pulse" : "bg-emerald-600"}`}><PhoneIncoming className="h-5 w-5" /></div>
         <div className="min-w-0 flex-1">
           <div className="text-[11px] uppercase tracking-wide font-semibold text-muted-foreground">{c.state === "ringing" ? "A tocar" : "Atendida"} · {number}</div>
-          <div className="font-semibold break-words">{c.who?.name ?? (c.hidden ? "Número oculto" : "Sem ficha")}{c.who && <span className="ml-1.5 text-xs font-normal text-muted-foreground">{c.who.kind}</span>}</div>
+          <div className="font-semibold break-words">{c.who?.name ?? (c.hidden ? "Número oculto" : "Sem ficha")}{c.who?.code && <span className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{c.who.code}</span>}{c.who && <span className="ml-1.5 text-xs font-normal text-muted-foreground">{c.who.kind}</span>}</div>
           {!c.hidden && c.phone && <div className="text-sm text-muted-foreground">{fmtPhone(c.phone)}</div>}
           {booking && (
             <div className="mt-1 text-sm">

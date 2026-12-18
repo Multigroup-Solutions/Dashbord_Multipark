@@ -16,6 +16,8 @@ import type { OneNetParams } from "./centralOneNet";
 
 export const CENTRAL_CALLS_FLAG = "CENTRAL_ONENET_CALLS";
 export const CENTRAL_POPUP_FLAG = "CENTRAL_ONENET_POPUP";
+/** Desligado: só o super admin vê as chamadas novas (lista, perdidas, contagem, aviso no ecrã). Fase 3A, decisão de 18 dez 2026. */
+export const CENTRAL_TEAM_FLAG = "CENTRAL_ONENET_TEAM";
 
 /** Só com o aviso do início, ao fim disto deixa de estar "a tocar": não se sabe como acabou. */
 export const CENTRAL_NO_NEWS_MIN = 5;
@@ -32,15 +34,22 @@ export const CENTRAL_CALL_STREAM_PATH = "/api/central/calls/stream";
 
 // ─── Números ────────────────────────────────────────────────────────────────
 
-/** Até 6 algarismos é um número interno (510, 410…). */
+/** Até 6 algarismos é sempre um número interno (510, 410…). */
 const INTERNAL_MAX_DIGITS = 6;
+/**
+ * Sem espaço nem "+" à frente, até 8 algarismos também é interno: os curtos dos
+ * computadores ("Cliente PC") têm de 4 a 8 algarismos, e um de 8 era lido como
+ * estrangeiro (fase 3A, 17 dez 2026). Os de fora chegam sempre com o espaço.
+ */
+export const INTERNAL_BARE_MAX_DIGITS = 8;
 
 /**
  * Um número como a Vodafone o manda. Os de fora chegam com um espaço à frente
  * (" 351…"), que é o "+" perdido pelo caminho: espaço ou "+" antes do primeiro
  * algarismo = número internacional completo. Por isso NÃO se pode cortar os
- * espaços antes de olhar. Sem nenhum dos dois: 9 algarismos são de Portugal,
- * "00…" e "0…" seguem a regra geral, e o resto já traz o indicativo. PURA.
+ * espaços antes de olhar. Sem nenhum dos dois: até 8 algarismos é interno, 9
+ * algarismos são de Portugal, "00…" e "0…" seguem a regra geral, e o resto já
+ * traz o indicativo. Nunca depende da lista de números da central. PURA.
  */
 export function readCentralNumber(raw: unknown): { e164: string | null; internal: string | null } {
   const text = typeof raw === "string" ? raw.normalize("NFKC") : "";
@@ -48,7 +57,7 @@ export function readCentralNumber(raw: unknown): { e164: string | null; internal
   const digits = text.replace(/[\s().-]/g, "").replace(/^\+/, "");
   if (!/^\d+$/.test(digits)) return { e164: null, internal: null };
   if (/^0+$/.test(digits)) return { e164: null, internal: null }; // só zeros: é um número oculto
-  if (digits.length <= INTERNAL_MAX_DIGITS) return { e164: null, internal: digits };
+  if (digits.length <= INTERNAL_MAX_DIGITS || (!international && digits.length <= INTERNAL_BARE_MAX_DIGITS)) return { e164: null, internal: digits };
   if (digits.startsWith("0")) return { e164: normalizePhoneE164(digits), internal: null };
   if (digits.length === 9 && !international) return { e164: `+351${digits}`, internal: null };
   return { e164: /^\d{8,15}$/.test(digits) ? `+${digits}` : null, internal: null };
@@ -68,6 +77,19 @@ export function centralTargetKey(raw: unknown): string | null {
  */
 export function internalName(ext: string, named: ReadonlyMap<string, string>): string | null {
   return named.get(ext) ?? (ext.length === 4 ? named.get(ext.slice(1)) ?? null : null);
+}
+
+/**
+ * A extensão "provável" de um curto sem nome próprio, só para MOSTRAR (marcado
+ * como provável): um de 4 algarismos → os últimos 3 (1410 → 410); um de 5 que
+ * acabe em "00" → os 3 primeiros (a regra dos computadores, extensão + 00:
+ * 41000 → 410). Os outros não têm. PURA.
+ */
+export function probableExtension(ext: string): string | null {
+  if (!/^\d+$/.test(ext)) return null;
+  if (ext.length === 4) return ext.slice(1);
+  if (ext.length === 5 && ext.endsWith("00")) return ext.slice(0, 3);
+  return null;
 }
 
 /** Sem nenhum algarismo, ou só zeros (vazio, "anonymous", "0"…): o número veio oculto. PURA. */

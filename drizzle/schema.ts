@@ -5319,3 +5319,80 @@ export const centralNumberPeople = mysqlTable("central_number_people", {
 	uniqueIndex("uq_central_number_people").on(table.target, table.userId),
 	index("idx_central_number_people_user").on(table.userId, table.removedAt),
 ]);
+
+// ─── Central Vodafone, fase 3A (0965): a lista de números da central ────────
+// Uma linha (pessoa, mesa, PDA, fila, marca…) com um ou mais números; nome e
+// tipo com origem (o que se escreve na dashboard ganha ao portal), quem a usa
+// (`holder` + `employeeId`, só identificação) e `version` para compare-and-set.
+export const centralLines = mysqlTable("central_lines", {
+	id: int().autoincrement().primaryKey(),
+	oneNetName: varchar({ length: 120 }),
+	displayName: varchar({ length: 80 }).notNull(),
+	kind: mysqlEnum(['pessoa','mesa','pda','portao','fila','marca','outra']).default('outra').notNull(),
+	city: varchar({ length: 10 }), // lisbon | porto | faro
+	holder: mysqlEnum(['colaborador','extra','nenhum']).default('nenhum').notNull(),
+	employeeId: int(),
+	nameSource: mysqlEnum(['portal','manual']).default('portal').notNull(),
+	kindSource: mysqlEnum(['portal','manual']).default('portal').notNull(), // cobre também a cidade
+	active: tinyint().default(1).notNull(),
+	importId: int(),
+	version: int().default(0).notNull(),
+	createdAt: datetime({ mode: 'string' }).notNull(),
+	createdById: int(),
+	updatedAt: datetime({ mode: 'string' }),
+	updatedById: int(),
+},
+(table) => [
+	index("idx_central_lines_employee").on(table.employeeId),
+]);
+
+// Cada número de uma linha. `shortKey`/`publicKey` = centralTargetKey (utf8mb4_bin
+// na BD). Únicos só entre os ativos (colunas geradas activeShortKey/activePublicKey).
+export const centralLineNumbers = mysqlTable("central_line_numbers", {
+	id: int().autoincrement().primaryKey(),
+	lineId: int().notNull(),
+	device: mysqlEnum(['fixo','telemovel','computador','empresa']).notNull(),
+	shortCode: varchar({ length: 20 }).notNull(),
+	publicNumber: varchar({ length: 20 }), // NULL no "Cliente PC"
+	shortKey: varchar({ length: 64 }).notNull(),
+	publicKey: varchar({ length: 64 }),
+	ambiguous: tinyint().default(0).notNull(), // curto de 9 algarismos diferente do público: só dá nome ao número que tocou
+	source: mysqlEnum(['portal','manual']).default('portal').notNull(),
+	section: varchar({ length: 12 }), // utilizadores | empresa (de que tabela do portal veio)
+	lineManual: tinyint().default(0).notNull(), // mudado de linha à mão: a importação não o volta a mudar
+	note: varchar({ length: 80 }),
+	active: tinyint().default(1).notNull(),
+	offBy: varchar({ length: 12 }), // quem o desativou: importacao | manual | desfazer
+	importId: int(),
+	version: int().default(0).notNull(),
+	createdAt: datetime({ mode: 'string' }).notNull(),
+	createdById: int(),
+	updatedAt: datetime({ mode: 'string' }),
+	updatedById: int(),
+	activeShortKey: varchar({ length: 64 }).generatedAlwaysAs(sql`IF(\`active\` = 1, \`shortKey\`, NULL)`, { mode: "stored" }),
+	activePublicKey: varchar({ length: 64 }).generatedAlwaysAs(sql`IF(\`active\` = 1, \`publicKey\`, NULL)`, { mode: "stored" }),
+},
+(table) => [
+	uniqueIndex("uq_central_line_numbers_short").on(table.activeShortKey),
+	uniqueIndex("uq_central_line_numbers_public").on(table.activePublicKey),
+	index("idx_central_line_numbers_line").on(table.lineId),
+]);
+
+// Importações, correções de chaves e edições, com o estado de antes e de depois
+// (`changesJson`) para desfazer; um desfazer é uma linha com `undoOfId`.
+export const centralImports = mysqlTable("central_imports", {
+	id: int().autoincrement().primaryKey(),
+	kind: varchar({ length: 12 }).notNull(), // importacao | correcao | edicao | desfazer
+	section: varchar({ length: 12 }),
+	byUserId: int(),
+	at: datetime({ mode: 'string' }).notNull(),
+	summary: varchar({ length: 500 }),
+	countsJson: text(),
+	changesJson: mediumtext(),
+	undoOfId: int(),
+	undoneAt: datetime({ mode: 'string' }),
+	undoneById: int(),
+},
+(table) => [
+	index("idx_central_imports_at").on(table.at),
+]);

@@ -44,6 +44,7 @@ describe("mutations que não limpam a cache do Multis: todas aprovadas", () => {
 
   it("as *Preview e *.markRead/markUnread apanhadas: revistas (só pré-visualizam ou marcam como lido)", () => {
     const REVIEWED_PATTERN: readonly string[] = [
+      "central.onenetLinesImportPreview", "central.onenetOldShortsPreview", // só leem (fase 3A da central)
       "mail.threads.markRead", "partnerships.mergePreview", "partnerships.mpSyncPreview", "whatsapp.markRead", "whatsapp.markUnread",
     ];
     const byPattern = skipped.filter((m) => /\.(markRead|markAllRead|markUnread)$/.test(m) || /Preview$/.test(m)).filter((m) => !APPROVED.includes(m));
