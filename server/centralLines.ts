@@ -259,6 +259,21 @@ async function restore(tx: Db, changes: readonly Change[], userId: number, now: 
     if (Object.keys(c.after).some((f) => norm(row[f]) !== norm(c.after[f]))) throw new CentralLinesConflict(`${SPEC[c.t].label} #${c.id} mudou entretanto.`);
     rowsNow.push(row);
   }
+  // As chaves que voltam a ficar ativas não podem estar ativas noutro número (criado ou reativado depois)
+  const mine = new Set(changes.filter((c) => c.t === "number").map((c) => Number(c.id)));
+  const back = new Set<string>();
+  changes.forEach((c, i) => {
+    if (c.t !== "number" || !c.before) return;
+    const end = { ...rowsNow[i], ...c.before };
+    if (Number(end.active) !== 1) return;
+    for (const k of [end.shortKey, end.publicKey]) if (k != null && k !== "") back.add(String(k));
+  });
+  if (back.size) {
+    const keys = [...back];
+    const clash = rowsOf(await tx.execute(sql`SELECT id, shortCode, lineId FROM central_line_numbers WHERE active = 1
+        AND (shortKey IN (${sql.join(keys.map((k) => sql`${k}`), sql`, `)}) OR publicKey IN (${sql.join(keys.map((k) => sql`${k}`), sql`, `)}))`)).find((r) => !mine.has(Number(r.id)));
+    if (clash) throw new CentralLinesConflict(`O ${String(clash.shortCode)} já está ativo na linha #${Number(clash.lineId)}: desativa-o primeiro.`);
+  }
   // Em dois tempos, como na importação: 1.º os números saem de ativo (as chaves ficam livres); 2.º repõe-se o antes
   const bumped = new Set<number>();
   for (let i = 0; i < changes.length; i++) {
